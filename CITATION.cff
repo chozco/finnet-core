@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use or fork this software, please cite it using the metadata below."
+type: software
+title: "finnet-core: Deterministic Directed Financial Graph Reconstruction and Contagion Stress-Testing Engine"
+abstract: "High-performance Rust engine and PyO3 bindings for reconstructing partially observed directed financial networks and simulating systemic contagion cascades (Eisenberg-Noe clearing, DebtRank, and common-asset fire sales)."
+authors:
+  - family-names: "Fernandez"
+    given-names: "Lucas"
+version: "0.1.0"
+date-released: "2026-12-25"
+license: "Apache-2.0"
+keywords:
+  - "quantitative-finance"
+  - "systemic-risk"
+  - "stress-testing"
+  - "financial-networks"
+  - "rust"
+  - "pyo3"

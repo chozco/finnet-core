@@ -1,0 +1,8 @@
+/target
+/.venv
+/dist
+*.whl
+*.pyc
+__pycache__/
+Thumbs.db
+Desktop.ini
