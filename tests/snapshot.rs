@@ -154,6 +154,8 @@ fn ac_004_a_malformed_date_is_rejected() {
         "1900-02-29",
         "26-10-31",
         "2026/10/31",
+        "2026/10-31",
+        "2026-10/31",
         "2026-10-3a",
         "2026-10-31T00:00",
         "",
@@ -382,4 +384,54 @@ fn ac_003_the_limit_holds_for_decimals_too() {
         read(&snapshot).unwrap_err().code(),
         "HOLDINGS_EXCEED_ASSETS"
     );
+}
+
+/// The example with B2 made of these amounts and nothing else, and a tolerance of 0.01.
+fn only(external_assets: f64, deposits: f64, other_liabilities: f64, equity: f64) -> Value {
+    let mut snapshot = with("/identity_tolerance", json!(0.01));
+    let bank = snapshot["institutions"][1].as_object_mut().unwrap();
+    for (_, amount) in bank.iter_mut().filter(|(_, value)| value.is_number()) {
+        *amount = json!(0.0);
+    }
+    bank["external_assets"] = json!(external_assets);
+    bank["external_deposits"] = json!(deposits);
+    bank["other_liabilities"] = json!(other_liabilities);
+    bank["equity"] = json!(equity);
+    snapshot
+}
+
+#[test]
+fn ac_002_every_term_of_the_identity_counts_with_its_sign() {
+    let mut snapshot = only(100.0, 40.0, 25.0, 0.0);
+    snapshot["institutions"][1]["interbank_assets_total"] = json!(7.0);
+    snapshot["institutions"][1]["interbank_liabilities_total"] = json!(12.0);
+    snapshot["institutions"][1]["equity"] = json!(30.0); // 100 + 7 - 40 - 25 - 12
+    assert!(read(&snapshot).is_ok());
+    for field in [
+        "external_assets",
+        "interbank_assets_total",
+        "external_deposits",
+        "other_liabilities",
+        "interbank_liabilities_total",
+        "equity",
+    ] {
+        let mut broken = snapshot.clone();
+        broken["institutions"][1][field] =
+            json!(snapshot["institutions"][1][field].as_f64().unwrap() + 1.0);
+        let SnapshotError::IdentityMismatch { difference, .. } = read(&broken).unwrap_err() else {
+            panic!("expected IdentityMismatch")
+        };
+        let expected = if field.contains("assets") { 1.0 } else { -1.0 };
+        assert_eq!(difference, expected, "{field}");
+    }
+}
+
+#[test]
+fn ac_002_the_rounding_allowed_grows_with_the_amounts_and_no_more() {
+    // Off by exactly 0.01 in decimals, with all the size on the liabilities or all on the equity.
+    assert!(read(&only(1000.07, 1000.06, 0.0, 0.0)).is_ok());
+    assert!(read(&only(1000.07, 0.0, 0.0, 1000.06)).is_ok());
+    // A billion does not hide a cent.
+    assert!(read(&only(1e9, 5e8, 0.0, 5e8 - 0.02)).is_err());
+    assert!(read(&only(1e9, 1e9 - 0.02, 0.0, 0.0)).is_err());
 }
