@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "period_date": "2026-10-31",
+  "currency": "ARS",
+  "amount_unit": 1000,
+  "identity_tolerance": 1e-06,
+  "source": {
+    "name": "synthetic",
+    "reference": "cadena de tres bancos",
+    "retrieved_on": "2026-12-26",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "institutions": [
+    {
+      "institution_id": "B1",
+      "institution_group": "Sintético",
+      "external_assets": 100.0,
+      "interbank_assets_total": 0.0,
+      "external_deposits": 75.0,
+      "other_liabilities": 0.0,
+      "interbank_liabilities_total": 20.0,
+      "equity": 5.0,
+      "liquid_assets": 20.0,
+      "sovereign_securities": 10.0,
+      "central_bank_securities": 0.0
+    },
+    {
+      "institution_id": "B2",
+      "institution_group": "Sintético",
+      "external_assets": 100.0,
+      "interbank_assets_total": 20.0,
+      "external_deposits": 98.0,
+      "other_liabilities": 0.0,
+      "interbank_liabilities_total": 15.0,
+      "equity": 7.0,
+      "liquid_assets": 20.0,
+      "sovereign_securities": 10.0,
+      "central_bank_securities": 5.0
+    },
+    {
+      "institution_id": "B3",
+      "institution_group": "Sintético",
+      "external_assets": 100.0,
+      "interbank_assets_total": 15.0,
+      "external_deposits": 105.0,
+      "other_liabilities": 0.0,
+      "interbank_liabilities_total": 0.0,
+      "equity": 10.0,
+      "liquid_assets": 20.0,
+      "sovereign_securities": 10.0,
+      "central_bank_securities": 0.0
+    }
+  ]
+}
