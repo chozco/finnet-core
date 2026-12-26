@@ -90,15 +90,21 @@ fn ac_004_each_broken_snapshot_says_what_is_wrong() {
 
 #[test]
 fn ac_005_rows_and_columns_give_the_totals() {
-    let banks = [(30.0, 25.0), (20.0, 25.0), (0.0, 40.0), (50.0, 10.0)];
-    let network = network(&snapshot(&banks), 1_000).unwrap();
-    for (i, (borrowed, lent)) in banks.iter().enumerate() {
-        let row: f64 = (0..network.size).map(|j| owes(&network, i, j)).sum();
-        let column: f64 = (0..network.size).map(|j| owes(&network, j, i)).sum();
-        assert!((row - borrowed).abs() <= 1e-7 && (column - lent).abs() <= 1e-7);
-        assert_eq!(owes(&network, i, i), 0.0);
+    let example = (
+        serde_json::from_str(EXAMPLE).unwrap(),
+        vec![(20.0, 0.0), (15.0, 20.0), (0.0, 15.0)],
+    );
+    let banks = vec![(30.0, 25.0), (20.0, 25.0), (0.0, 40.0), (50.0, 10.0)];
+    for (document, banks) in [example, (snapshot(&banks), banks)] {
+        let network = network(&document, 1_000).unwrap();
+        for (i, (borrowed, lent)) in banks.iter().enumerate() {
+            let row: f64 = (0..network.size).map(|j| owes(&network, i, j)).sum();
+            let column: f64 = (0..network.size).map(|j| owes(&network, j, i)).sum();
+            assert!((row - borrowed).abs() <= 1.0001e-7 && (column - lent).abs() <= 1.0001e-7);
+            assert_eq!(owes(&network, i, i), 0.0);
+        }
+        assert!(network.liabilities.iter().all(|amount| *amount >= 0.0));
     }
-    assert!(network.liabilities.iter().all(|amount| *amount >= 0.0));
 }
 
 #[test]

@@ -6,6 +6,10 @@ use finnet_core::contracts::InstitutionMarginSnapshot;
 use finnet_core::reconstruct::reconstruct_dense;
 
 const TOLERANCE: f64 = 1e-9;
+/// January 2011 to October 2026.
+const MONTHS: usize = 190;
+/// The most that phase 0 needed.
+const MOST_ITERATIONS: usize = 7;
 
 /// `FINNET_PANEL_DIR=<folder with one snapshot per month> cargo test --release --test panel -- --ignored --nocapture`
 #[test]
@@ -22,7 +26,7 @@ fn sc_003_every_month_of_the_panel_has_a_network() {
         })
         .collect();
     files.sort();
-    assert!(!files.is_empty(), "no snapshot in {folder}");
+    assert_eq!(files.len(), MONTHS, "snapshots in {folder}");
 
     let (mut failed, mut most_iterations, mut worst_error) = (Vec::new(), 0, 0.0_f64);
     println!("month        institutions  iterations  error    gap");
@@ -60,4 +64,5 @@ fn sc_003_every_month_of_the_panel_has_a_network() {
     );
     assert!(failed.is_empty(), "months without a network: {failed:#?}");
     assert!(worst_error <= TOLERANCE);
+    assert!(most_iterations <= MOST_ITERATIONS);
 }

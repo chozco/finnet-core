@@ -1,9 +1,10 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
 /// Why a snapshot was rejected. [`SnapshotError::code`] gives the code of the contract.
 #[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum SnapshotError {
     #[error("{field}: {reason}")]
     SchemaInvalid { field: String, reason: String },
@@ -48,6 +49,7 @@ pub struct InstitutionMarginSnapshot {
     pub period_date: String,
     pub currency: String,
     /// How many units of `currency` a 1 stands for.
+    #[serde(deserialize_with = "whole_number")]
     pub amount_unit: u64,
     /// How far a balance sheet may be from adding up, in the unit of the file.
     pub identity_tolerance: f64,
@@ -88,9 +90,14 @@ pub struct InstitutionBalance {
 impl InstitutionMarginSnapshot {
     /// Reads a snapshot and validates it: what comes back meets every rule of the contract.
     pub fn from_json(text: &str) -> Result<Self, SnapshotError> {
-        require_objects(text)?;
+        let document: Value = serde_json::from_str(text)
+            .map_err(|error| SnapshotError::schema("document", error.to_string()))?;
+        require_objects(&document)?;
+        // From the text and not from `document`, which keeps only the last value of a repeated field.
         let snapshot: Self = serde_json::from_str(text).map_err(|error| {
-            SnapshotError::schema(blamed_field(text, &error), error.to_string())
+            let field = blamed_field(text, &error);
+            let owner = blamed_object(&document, &error.to_string());
+            SnapshotError::schema(owner + &field, error.to_string())
         })?;
         snapshot.validate()?;
         Ok(snapshot)
@@ -98,9 +105,7 @@ impl InstitutionMarginSnapshot {
 }
 
 /// serde also fills a struct from a list, by position. The contract only accepts objects.
-fn require_objects(text: &str) -> Result<(), SnapshotError> {
-    let document: Value = serde_json::from_str(text)
-        .map_err(|error| SnapshotError::schema("document", error.to_string()))?;
+fn require_objects(document: &Value) -> Result<(), SnapshotError> {
     let must_be_object = |value: &Value, field: String| match value {
         Value::Array(_) => Err(SnapshotError::schema(
             field,
@@ -108,17 +113,16 @@ fn require_objects(text: &str) -> Result<(), SnapshotError> {
         )),
         _ => Ok(()),
     };
-    must_be_object(&document, "document".into())?;
+    must_be_object(document, "document".into())?;
     must_be_object(&document["source"], "source".into())?;
-    for (index, institution) in document["institutions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
+    for (index, institution) in institutions(document).enumerate() {
         must_be_object(institution, format!("institutions[{index}]"))?;
     }
     Ok(())
+}
+
+fn institutions(document: &Value) -> impl Iterator<Item = &Value> {
+    document["institutions"].as_array().into_iter().flatten()
 }
 
 /// serde names the field it misses, repeats or does not know. For a wrong type it gives only the position, and the
@@ -131,9 +135,10 @@ fn blamed_field(text: &str, error: &serde_json::Error) -> String {
     if let Some(field) = named {
         return field.to_string();
     }
+    let lines_before = error.line().saturating_sub(1);
     let line_start: usize = text
         .split_inclusive('\n')
-        .take(error.line() - 1)
+        .take(lines_before)
         .map(str::len)
         .sum();
     let before = text.get(..line_start + error.column()).unwrap_or(text);
@@ -149,6 +154,34 @@ fn blamed_field(text: &str, error: &serde_json::Error) -> String {
         })
         .unwrap_or("document")
         .to_string()
+}
+
+/// Where the field is: `source.`, `institutions[2].` or nothing. It is the first object that fails alone with the same
+/// message.
+fn blamed_object(document: &Value, message: &str) -> String {
+    let fails = |error: Option<serde_json::Error>| {
+        error.is_some_and(|error| message.starts_with(&error.to_string()))
+    };
+    if fails(SnapshotSource::deserialize(&document["source"]).err()) {
+        return "source.".into();
+    }
+    institutions(document)
+        .position(|institution| fails(InstitutionBalance::deserialize(institution).err()))
+        .map_or_else(String::new, |index| format!("institutions[{index}]."))
+}
+
+/// For JSON Schema an integer may be written `1000.0`.
+fn whole_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let number = serde_json::Number::deserialize(deserializer)?;
+    let from_decimal = || {
+        let value = number.as_f64()?;
+        // Up to 2^53 every whole number is exact.
+        let is_whole = value.fract() == 0.0 && (0.0..=9_007_199_254_740_992.0).contains(&value);
+        is_whole.then_some(value as u64)
+    };
+    number.as_u64().or_else(from_decimal).ok_or_else(|| {
+        serde::de::Error::custom(format!("{number} is not a whole number, 0 or more"))
+    })
 }
 
 /// Exogenous stress shock applied to external assets or deposits.

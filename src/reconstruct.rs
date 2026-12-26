@@ -27,6 +27,7 @@ impl fmt::Display for MarginSide {
 }
 
 #[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
 pub enum ReconstructionError {
     #[error(
         "{owed} totals owed and {lent} totals lent: there must be one of each per institution"
@@ -52,6 +53,9 @@ pub enum ReconstructionError {
 }
 
 /// What each institution owes and is owed in the interbank market. Every value is finite and not negative.
+///
+/// The `node` of a [`ReconstructionError`] is a position in these lists, the order of the snapshot. The one after the last
+/// is the external node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Margins {
     owed: Vec<f64>,
@@ -100,6 +104,7 @@ fn checked(mut margins: Vec<f64>, side: MarginSide) -> Result<Vec<f64>, Reconstr
 
 /// How well a matrix meets its totals. The errors are a fraction of `total`, measured on the finished matrix.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ReconstructionReport {
     pub max_row_error: f64,
     pub max_column_error: f64,
@@ -111,8 +116,9 @@ pub struct ReconstructionReport {
     pub interbank_gap_ratio: Option<f64>,
 }
 
-/// A network that meets its totals within the tolerance asked for.
+/// A network that meets its totals within the tolerance asked for. Only this module builds one.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ReconstructedNetwork {
     /// The institutions and the external node.
     pub size: usize,
@@ -124,7 +130,7 @@ pub struct ReconstructedNetwork {
 impl ReconstructedNetwork {
     /// The position of the external node, always the last one.
     pub fn external_index(&self) -> usize {
-        self.size - 1
+        self.size.saturating_sub(1)
     }
 }
 
@@ -165,11 +171,10 @@ pub fn reconstruct_dense(
             total,
         });
     }
-    if owed + lent >= total * (1.0 - tolerance) {
-        let network = problem.network(problem.only_solution(node), 0);
-        if network.report.meets(tolerance) {
-            return Ok(network);
-        }
+    // At the limit there is only one network, and RAS never gets there. Below it, this one misses its totals.
+    let network = problem.network(problem.only_solution(node), 0);
+    if network.report.meets(tolerance) {
+        return Ok(network);
     }
     problem.ras(tolerance, max_iterations)
 }
@@ -197,7 +202,8 @@ impl Problem {
         Self {
             owed: with(&margins.owed, (lent - borrowed).max(0.0)),
             lent: with(&margins.lent, (borrowed - lent).max(0.0)),
-            total: borrowed.max(lent),
+            // The sum of an empty list is -0.0.
+            total: borrowed.max(lent) + 0.0,
             interbank_gap_ratio: (borrowed > 0.0).then_some((lent - borrowed) / borrowed),
         }
     }

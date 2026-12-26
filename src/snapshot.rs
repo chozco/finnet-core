@@ -96,12 +96,13 @@ impl InstitutionMarginSnapshot {
     }
 
     fn validate_identity(&self, institution: &InstitutionBalance) -> Result<(), SnapshotError> {
-        let difference = institution.external_assets + institution.interbank_assets_total
-            - institution.external_deposits
-            - institution.other_liabilities
-            - institution.interbank_liabilities_total
-            - institution.equity;
-        if difference.abs() <= self.identity_tolerance {
+        let assets = institution.external_assets + institution.interbank_assets_total;
+        let liabilities = institution.external_deposits
+            + institution.other_liabilities
+            + institution.interbank_liabilities_total;
+        let difference = assets - liabilities - institution.equity;
+        let size = assets + liabilities + institution.equity.abs();
+        if difference.abs() <= self.identity_tolerance + rounding(size) {
             return Ok(());
         }
         Err(SnapshotError::IdentityMismatch {
@@ -159,7 +160,7 @@ impl InstitutionBalance {
     fn validate_holdings(&self) -> Result<(), SnapshotError> {
         let holdings =
             self.liquid_assets + self.sovereign_securities + self.central_bank_securities;
-        if holdings <= self.external_assets {
+        if holdings <= self.external_assets + rounding(self.external_assets) {
             return Ok(());
         }
         Err(SnapshotError::HoldingsExceedAssets {
@@ -167,6 +168,12 @@ impl InstitutionBalance {
             excess: holdings - self.external_assets,
         })
     }
+}
+
+/// What adding a few amounts of this size may lose. Decimals such as 0.01 are not exact in binary, so without it a balance
+/// sheet that is off by exactly the tolerance would be rejected.
+fn rounding(size: f64) -> f64 {
+    8.0 * f64::EPSILON * size
 }
 
 /// A day of the calendar written `YYYY-MM-DD`.

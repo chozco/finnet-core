@@ -17,7 +17,8 @@ fn assert_meets(network: &ReconstructedNetwork, owed: &[f64], lent: &[f64], tota
     let size = network.size;
     assert_eq!((size, size), (owed.len(), lent.len()));
     assert_eq!(network.liabilities.len(), size * size);
-    let slack = 2.0 * TOLERANCE * total;
+    // The tolerance itself, plus what adding up in another order may round.
+    let slack = (TOLERANCE + 1e-13) * total;
     for i in 0..size {
         let row: f64 = (0..size).map(|j| network.liabilities[i * size + j]).sum();
         let column: f64 = (0..size).map(|j| network.liabilities[j * size + i]).sum();
@@ -78,6 +79,20 @@ fn ec_004_a_margin_that_is_not_an_amount_is_an_error() {
             }
         }
     }
+}
+
+#[test]
+fn ec_004_the_message_says_which_side_and_which_node() {
+    let owed = Margins::new(vec![1.0, -2.5], vec![0.0, 0.0]).unwrap_err();
+    assert!(
+        owed.to_string().contains("total owed by node 1 is -2.5"),
+        "{owed}"
+    );
+    let lent = Margins::new(vec![0.0], vec![-2.5]).unwrap_err();
+    assert!(
+        lent.to_string().contains("total lent by node 0 is -2.5"),
+        "{lent}"
+    );
 }
 
 #[test]
@@ -221,6 +236,27 @@ fn ac_008_a_step_to_each_side_of_the_limit() {
 }
 
 #[test]
+fn ac_008_an_excess_equal_to_the_tolerance_is_accepted() {
+    // Exact in binary: node 0 adds up to 1,025 of a total of 1,024, and the tolerance is 1 in 1,024.
+    let margins = Margins::new(vec![512.0, 512.0], vec![513.0, 511.0]).unwrap();
+    let network = reconstruct_dense(&margins, 1.0 / 1024.0, 1).unwrap();
+    assert_eq!(network.report.max_row_error, 1.0 / 1024.0);
+    let above = Margins::new(vec![512.0, 512.0], vec![513.5, 510.5]).unwrap();
+    let error = reconstruct_dense(&above, 1.0 / 1024.0, 1).unwrap_err();
+    assert!(
+        matches!(error, ReconstructionError::Infeasible { node: 0, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn ac_008_a_hair_below_the_limit_is_the_limit() {
+    // Node 0 is 1e-8 short of the total of 20, inside the tolerance. RAS would not get there.
+    let network = solve(&[10.0, 5.0, 5.0], &[10.0 - 1e-8, 5.0 + 1e-8, 5.0]).unwrap();
+    assert_eq!(network.report.iterations, 0);
+}
+
+#[test]
 fn ec_001_no_market_returns_an_empty_network() {
     for banks in [0, 1, 3] {
         let network = solve(&vec![0.0; banks], &vec![0.0; banks]).unwrap();
@@ -233,7 +269,10 @@ fn ec_001_no_market_returns_an_empty_network() {
             ),
             (0.0, 0.0)
         );
-        assert_eq!((network.report.iterations, network.report.total), (0, 0.0));
+        assert_eq!(
+            (network.report.iterations, network.report.total.to_bits()),
+            (0, 0)
+        );
         assert_eq!(network.report.interbank_gap_ratio, None);
     }
 }
@@ -245,6 +284,7 @@ fn ec_002_nobody_borrowed_has_no_gap_ratio() {
         network.liabilities,
         [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 6.0, 0.0]
     );
+    assert_eq!(network.report.iterations, 0);
     assert_eq!(network.report.interbank_gap_ratio, None);
 }
 
@@ -309,19 +349,49 @@ fn ac_005_equal_banks_share_evenly() {
 
 #[test]
 fn ac_005_the_report_measures_the_matrix_that_is_returned() {
-    let owed = [30.0, 20.0, 0.0, 50.0, 0.0];
-    let margins = Margins::new(owed[..4].to_vec(), vec![25.0, 25.0, 40.0, 10.0]).unwrap();
+    let (owed, lent) = ([30.0, 20.0, 0.0, 55.0, 0.0], [25.0, 25.0, 40.0, 10.0, 5.0]);
+    let margins = Margins::new(owed[..4].to_vec(), lent[..4].to_vec()).unwrap();
     let network = reconstruct_dense(&margins, 1e-3, MAX_ITERATIONS).unwrap();
-    let worst_row = (0..5)
-        .map(|i| {
-            (network.liabilities[i * 5..(i + 1) * 5].iter().sum::<f64>() - owed[i]).abs() / 100.0
-        })
-        .fold(0.0, f64::max);
+    let owes = |i: usize, j: usize| network.liabilities[i * 5 + j];
+    let worst = |sum: &dyn Fn(usize) -> f64, totals: [f64; 5]| {
+        (0..5)
+            .map(|i| (sum(i) - totals[i]).abs() / 105.0)
+            .fold(0.0, f64::max)
+    };
+    let worst_row = worst(&|i| (0..5).map(|j| owes(i, j)).sum(), owed);
+    let worst_column = worst(&|j| (0..5).map(|i| owes(i, j)).sum(), lent);
     assert!(
         worst_row > 1e-12,
         "a loose tolerance has to leave an error to report"
     );
-    assert_eq!(network.report.max_row_error, worst_row);
+    assert!((network.report.max_row_error - worst_row).abs() < 1e-15);
+    assert!((network.report.max_column_error - worst_column).abs() < 1e-15);
+}
+
+#[test]
+fn ac_005_a_row_that_adds_up_to_nothing_counts_in_the_error() {
+    // Phase 0 skipped it. Node 0 owes 5e-9, and nobody is left to owe it to.
+    let network = solve(&[5e-9, 10.0], &[10.0 + 5e-9, 0.0]).unwrap();
+    assert_eq!(network.liabilities[..3], [0.0; 3]);
+    assert!((network.report.max_row_error - 5e-10).abs() < 1e-15);
+}
+
+#[test]
+fn ac_005_the_tolerance_is_the_limit_of_what_comes_back() {
+    // After a round that leaves an error of e, a tolerance below e needs another round and e itself does not.
+    let margins = Margins::new(vec![30.0, 20.0, 0.0, 50.0], vec![25.0, 25.0, 40.0, 10.0]).unwrap();
+    let loose = reconstruct_dense(&margins, 1e-3, MAX_ITERATIONS)
+        .unwrap()
+        .report;
+    let error = loose.max_row_error.max(loose.max_column_error);
+    let same = reconstruct_dense(&margins, error, MAX_ITERATIONS)
+        .unwrap()
+        .report;
+    assert_eq!(same, loose);
+    let tighter = reconstruct_dense(&margins, error * 0.99, MAX_ITERATIONS)
+        .unwrap()
+        .report;
+    assert_eq!(tighter.iterations, loose.iterations + 1);
 }
 
 #[test]
@@ -495,6 +565,9 @@ mod properties {
                 Err(ReconstructionError::Infeasible { .. }) => prop_assert!(excess > u128::from(total)),
                 Err(ReconstructionError::NotConverged { .. }) => {
                     prop_assert!(excess <= u128::from(total));
+                    // Within the tolerance of the limit there is always an answer.
+                    let short = u128::from(total - largest) * 1_000_000_000;
+                    prop_assert!(short >= u128::from(total), "{largest} of {total}");
                     prop_assert!(largest as f64 > 0.95 * total as f64, "{largest} of {total}");
                 }
                 Err(other) => prop_assert!(false, "{other:?}"),

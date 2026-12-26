@@ -56,7 +56,7 @@ fn ac_004_an_extra_field_is_rejected_by_name() {
 
     let mut in_an_institution = example();
     in_an_institution["institutions"][2]["rating"] = json!("A");
-    assert_eq!(schema_field(&in_an_institution), "rating");
+    assert_eq!(schema_field(&in_an_institution), "institutions[2].rating");
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn ac_004_a_missing_field_is_rejected_by_name() {
         .as_object_mut()
         .unwrap()
         .remove("other_liabilities");
-    assert_eq!(schema_field(&snapshot), "other_liabilities");
+    assert_eq!(schema_field(&snapshot), "institutions[1].other_liabilities");
 }
 
 #[test]
@@ -83,9 +83,20 @@ fn ac_004_a_wrong_type_is_rejected_by_name() {
     for (pointer, value, field) in [
         ("/amount_unit", json!("1000"), "amount_unit"),
         ("/amount_unit", json!(-1), "amount_unit"),
-        ("/institutions/1/equity", json!("7.0"), "equity"),
-        ("/institutions/0/institution_id", json!(7), "institution_id"),
-        ("/source/sha256", Value::Null, "sha256"),
+        (
+            "/institutions/1/equity",
+            json!("7.0"),
+            "institutions[1].equity",
+        ),
+        (
+            "/institutions/0/institution_id",
+            json!(7),
+            "institutions[0].institution_id",
+        ),
+        ("/source/sha256", Value::Null, "source.sha256"),
+        ("/amount_unit", json!(1000.5), "amount_unit"),
+        ("/amount_unit", json!(-1000.0), "amount_unit"),
+        ("/amount_unit", json!(1e30), "amount_unit"),
     ] {
         assert_eq!(schema_field(&with(pointer, value)), field, "{pointer}");
     }
@@ -331,4 +342,44 @@ fn margins_too_large_to_be_added_are_rejected() {
     };
     assert_eq!(field, "institutions");
     assert!(reason.contains("node 1"), "{reason}");
+}
+
+#[test]
+fn ac_001_a_whole_number_may_be_written_with_a_decimal_point() {
+    // For JSON Schema 1000.0 is an integer, and a producer in Python may write it.
+    let text = EXAMPLE.replacen("\"amount_unit\": 1000", "\"amount_unit\": 1000.0", 1);
+    assert_ne!(text, EXAMPLE);
+    assert_eq!(
+        InstitutionMarginSnapshot::from_json(&text)
+            .unwrap()
+            .amount_unit,
+        1000
+    );
+}
+
+#[test]
+fn ac_002_the_limit_holds_for_decimals_too() {
+    // 0.01 of difference in decimals, and 0.010000000000104592 in binary.
+    let mut snapshot = with("/identity_tolerance", json!(0.01));
+    snapshot["institutions"][1]["external_assets"] = json!(1000.07);
+    snapshot["institutions"][1]["equity"] = json!(907.06);
+    assert!(read(&snapshot).is_ok());
+    snapshot["institutions"][1]["equity"] = json!(907.0599);
+    assert_eq!(read(&snapshot).unwrap_err().code(), "IDENTITY_MISMATCH");
+}
+
+#[test]
+fn ac_003_the_limit_holds_for_decimals_too() {
+    // 0.1 + 0.2 is more than 0.3 in binary.
+    let mut snapshot = with("/institutions/1/external_assets", json!(0.3));
+    let bank = &mut snapshot["institutions"][1];
+    (bank["liquid_assets"], bank["sovereign_securities"]) = (json!(0.1), json!(0.2));
+    bank["central_bank_securities"] = json!(0.0);
+    bank["equity"] = json!(0.3 + 20.0 - 98.0 - 15.0);
+    assert!(read(&snapshot).is_ok());
+    snapshot["institutions"][1]["liquid_assets"] = json!(0.1001);
+    assert_eq!(
+        read(&snapshot).unwrap_err().code(),
+        "HOLDINGS_EXCEED_ASSETS"
+    );
 }
