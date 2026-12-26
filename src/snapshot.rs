@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use crate::contracts::{InstitutionBalance, InstitutionMarginSnapshot, SnapshotError};
+use crate::reconstruct::Margins;
 
 const SCHEMA_VERSION: &str = "1.0";
 
@@ -23,6 +24,19 @@ impl InstitutionMarginSnapshot {
             self.validate_identity(institution)?;
         }
         Ok(())
+    }
+
+    /// What each institution owes and is owed in the interbank market. It validates first, so a snapshot that does not
+    /// add up never reaches a reconstruction.
+    pub fn margins(&self) -> Result<Margins, SnapshotError> {
+        self.validate()?;
+        let side =
+            |amount: fn(&InstitutionBalance) -> f64| self.institutions.iter().map(amount).collect();
+        Margins::new(
+            side(|institution| institution.interbank_liabilities_total),
+            side(|institution| institution.interbank_assets_total),
+        )
+        .map_err(|error| SnapshotError::schema("institutions", error.to_string()))
     }
 
     fn validate_envelope(&self) -> Result<(), SnapshotError> {

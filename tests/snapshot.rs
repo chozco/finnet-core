@@ -304,3 +304,31 @@ fn the_first_institution_of_the_file_that_fails_is_the_one_reported() {
     snapshot["institutions"][1]["equity"] = json!(0.0);
     assert_eq!(read(&snapshot).unwrap_err().code(), "IDENTITY_MISMATCH");
 }
+#[test]
+fn the_margins_come_from_a_snapshot_that_was_validated() {
+    let mut snapshot = InstitutionMarginSnapshot::from_json(EXAMPLE).unwrap();
+    let margins = snapshot.margins().unwrap();
+    assert_eq!(margins.owed(), [20.0, 15.0, 0.0]);
+    assert_eq!(margins.lent(), [0.0, 20.0, 15.0]);
+
+    snapshot.institutions[0].external_deposits = 0.0;
+    assert_eq!(snapshot.margins().unwrap_err().code(), "IDENTITY_MISMATCH");
+}
+
+#[test]
+fn margins_too_large_to_be_added_are_rejected() {
+    let mut snapshot = InstitutionMarginSnapshot::from_json(EXAMPLE).unwrap();
+    for institution in &mut snapshot.institutions {
+        institution.external_assets = 1.7e308;
+        institution.interbank_liabilities_total = 1.7e308;
+        institution.interbank_assets_total = 0.0;
+        institution.external_deposits = 0.0;
+        institution.equity = 0.0;
+    }
+    assert!(snapshot.validate().is_ok());
+    let SnapshotError::SchemaInvalid { field, reason } = snapshot.margins().unwrap_err() else {
+        panic!("expected SchemaInvalid")
+    };
+    assert_eq!(field, "institutions");
+    assert!(reason.contains("node 1"), "{reason}");
+}
