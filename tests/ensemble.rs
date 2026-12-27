@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use finnet_core::ensemble::{
     Band, EnsembleNetworkSummary, NetworkFigures, NetworkMethod, NetworkSampler, NetworkSettings,
-    ReplicaError, SummaryError,
+    ReplicaError, SummaryError, MAX_ENSEMBLE_SIZE,
 };
 use finnet_core::reconstruct::{
     reconstruct_dense, Margins, ReconstructedNetwork, ReconstructionError, MARGIN_FLOOR,
@@ -37,19 +37,26 @@ fn sampler(
 /// Adds up rows and columns apart from the engine. The external node takes the difference.
 fn assert_meets(network: &ReconstructedNetwork, owed: &[f64], lent: &[f64]) {
     let size = network.size;
-    assert_eq!(size, owed.len() + 1);
+    let external = owed.len();
+    assert_eq!(size, external + 1);
     let (borrowed, given): (f64, f64) = (owed.iter().sum(), lent.iter().sum());
     let total = borrowed.max(given);
+    let is_dropped = |amount: &&f64| **amount > 0.0 && **amount < MARGIN_FLOOR * total;
+    let dropped = owed.iter().chain(lent).filter(is_dropped).count();
     let owed = [owed, &[(given - borrowed).max(0.0)]].concat();
     let lent = [lent, &[(borrowed - given).max(0.0)]].concat();
-    // Each node by its own total, plus the floor and what adding up in another order may round.
-    let slack = |margin: f64| TOLERANCE * margin + 1.1 * MARGIN_FLOOR * total;
+    // Each node by its own total, plus the floor and what adding up in another order may round. A total below the floor
+    // counts as zero, and the external node is left without it.
+    let slack = |node: usize, margin: f64| {
+        let floors = if node == external { 1 + dropped } else { 1 };
+        TOLERANCE * margin + 1.1 * MARGIN_FLOOR * total * floors as f64
+    };
     for i in 0..size {
         let row: f64 = (0..size).map(|j| network.liabilities[i * size + j]).sum();
         let column: f64 = (0..size).map(|j| network.liabilities[j * size + i]).sum();
-        assert!((row - owed[i]).abs() <= slack(owed[i]), "row {i}: {row}");
+        assert!((row - owed[i]).abs() <= slack(i, owed[i]), "row {i}: {row}");
         assert!(
-            (column - lent[i]).abs() <= slack(lent[i]),
+            (column - lent[i]).abs() <= slack(i, lent[i]),
             "column {i}: {column}"
         );
         assert_eq!(network.liabilities[i * size + i], 0.0);
@@ -101,7 +108,7 @@ fn ac_008_rows_and_columns_add_up() {
 fn ac_009_the_target_is_rounded_to_the_nearest_link() {
     let (owed, lent) = thirty_banks();
     // 0.1 of 870 is 87. Less than half a link goes down, half or more goes up.
-    for (target_density, links) in [(87.4 / 870.0, 87), (87.6 / 870.0, 88)] {
+    for (target_density, links) in [(87.4 / 870.0, 87), (87.5 / 870.0, 88), (87.6 / 870.0, 88)] {
         let sampler = sampler(&owed, &lent, sparse(target_density, 1)).unwrap();
         assert_eq!(sampler.network(0).unwrap().shape.links, links);
     }
@@ -158,6 +165,32 @@ fn ac_011_above_the_limit_names_the_bank() {
 }
 
 #[test]
+fn ac_011_a_bank_above_the_limit_by_less_than_the_floor_is_accepted() {
+    // Bank 2 exceeds the total by 1 and the floor is a hair more than 1. The gap of 1 is below the floor, and bank 2 needs it:
+    // the dense network accepts these totals, and the sparse one too.
+    let (owed, lent) = (
+        [185_438_773_947.0, 814_561_226_052.0, 2.0],
+        [0.0, 0.0, 1e12],
+    );
+    let sampler = sampler(&owed, &lent, sparse(0.04, 1)).unwrap();
+    assert_meets(&sampler.network(0).unwrap(), &owed, &lent);
+}
+
+#[test]
+fn ac_011_a_bank_that_needs_those_below_the_floor_has_them() {
+    // Bank 3 is at the limit, and the floor is 98.2. Without the 82 and the 66, nobody could owe it its 99.
+    let owed = [0.0, 0.0, 0.0, 98_159_553_742_665.0];
+    let lent = [82.0, 98_159_553_742_517.0, 66.0, 99.0];
+    let sampler = sampler(&owed, &lent, sparse(0.0, 1)).unwrap();
+    let network = sampler.network(0).unwrap();
+    assert_eq!(
+        network.liabilities[3 * 5..4 * 5],
+        [82.0, lent[1], 66.0, 0.0, 0.0]
+    );
+    assert_eq!(network.liabilities[4 * 5..], [0.0, 0.0, 0.0, 99.0, 0.0]);
+}
+
+#[test]
 fn ac_012_no_replica_fails_just_below_the_limit() {
     // Bank 0 owes and is owed 0.999999 of the total.
     let (owed, lent) = (
@@ -167,6 +200,136 @@ fn ac_012_no_replica_fails_just_below_the_limit() {
     let sampler = sampler(&owed, &lent, sparse(0.04, 1_000)).unwrap();
     for replica in 0..1_000 {
         assert_meets(&sampler.network(replica).unwrap(), &owed, &lent);
+    }
+}
+
+#[test]
+fn ac_012_no_replica_fails_with_banks_of_very_different_sizes() {
+    // Some banks close among themselves to the last peso, so a link from one group to another could only carry 0.
+    let markets: [(&[f64], &[f64], f64); 2] = [
+        (
+            &[3.0, 15_162_308_257.0, 0.0, 2_851.0, 0.0, 234_397_482.0],
+            &[0.0, 0.0, 124.0, 48.0, 234_397_310.0, 15_162_311_108.0],
+            0.28,
+        ),
+        (
+            &[8_986_275_215.0, 8.0, 5.0, 854_507_170_471.0, 948_281_992.0],
+            &[
+                0.0,
+                463_036_268.0,
+                18_445.0,
+                485_227_279.0,
+                863_493_445_686.0,
+            ],
+            0.4,
+        ),
+    ];
+    for (owed, lent, target_density) in markets {
+        let settings = sparse(target_density, 2_000);
+        let max_iterations = 200;
+        let settings = NetworkSettings {
+            max_iterations,
+            ..settings
+        };
+        for network in sampler(owed, lent, settings)
+            .unwrap()
+            .run(|_, network| network.clone())
+        {
+            assert_meets(&network.unwrap(), owed, lent);
+        }
+    }
+}
+
+/// The smallest amount above zero.
+fn smallest_debt(network: &ReconstructedNetwork) -> f64 {
+    let debts = network
+        .liabilities
+        .iter()
+        .copied()
+        .filter(|amount| *amount > 0.0);
+    debts.fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn ac_009_every_link_that_counts_carries_something() {
+    // Whole amounts: with these totals a link carries a good part of a unit, or it can only carry 0.
+    let (owed, lent) = ([9.0, 6.0, 0.0, 5.0], [2.0, 3.0, 8.0, 7.0]);
+    let sampler = sampler(&owed, &lent, sparse(0.5, 1_000)).unwrap();
+    for network in sampler.run(|_, network| network.clone()) {
+        let network = network.unwrap();
+        assert_eq!(network.shape.links, 6);
+        assert!(smallest_debt(&network) > 1e-3, "{:?}", network.liabilities);
+        assert_meets(&network, &owed, &lent);
+    }
+}
+
+#[test]
+fn ac_009_three_equal_banks_have_three_links_or_six() {
+    // What one owes another decides the rest, and all are above zero or half of them are not.
+    let equal = [5.0; 3];
+    for (target, links) in [(3, 3), (4, 3), (5, 3), (6, 6)] {
+        let sampler = sampler(&equal, &equal, sparse(f64::from(target) / 6.0, 100)).unwrap();
+        for network in sampler.run(|_, network| network.clone()) {
+            let network = network.unwrap();
+            assert_eq!(network.shape.links, links, "target {target}");
+            assert!(smallest_debt(&network) > 1.0);
+            assert_meets(&network, &equal, &equal);
+        }
+    }
+}
+
+#[test]
+fn ac_009_the_number_is_exact_whenever_the_totals_allow_it() {
+    // Trying every set of links finds one with this number. A single draw ends one link short in part of the replicas.
+    let markets: [(&[f64], &[f64], usize); 3] = [
+        (&[3.0; 4], &[3.0; 4], 9),
+        (&[1.0, 0.0, 5.0, 5.0], &[5.0, 1.0, 0.0, 5.0], 4),
+        (&[2.0, 5.0, 5.0, 4.0], &[4.0, 2.0, 5.0, 5.0], 5),
+    ];
+    for (owed, lent, links) in markets {
+        let sampler = sampler(owed, lent, sparse(links as f64 / 12.0, 1_000)).unwrap();
+        for shape in sampler.run(|_, network| network.shape.clone()) {
+            let shape = shape.unwrap();
+            assert!(shape.links >= links, "{} of {links}, {owed:?}", shape.links);
+            assert_eq!(shape.at_minimum_density, shape.links > links);
+        }
+    }
+}
+
+#[test]
+fn ec_003_a_gap_just_below_the_floor_does_not_use_up_the_iterations() {
+    let markets: [(&[f64], &[f64]); 4] = [
+        (
+            &[6e11, 3e11, 1e11, 0.0],
+            &[0.0, 5e11, 5e11 - 1e3, 1e3 + 0.9],
+        ),
+        (
+            &[6e14, 4e14 - 1_000.0, 1_000.0, 0.0, 0.0],
+            &[0.0, 0.0, 0.0, 5e14, 5e14 - 995.0],
+        ),
+        (
+            &[0.4 + 8e-13, 0.3, 0.2, 0.0999, 0.0001],
+            &[0.2, 0.2, 0.3, 0.2999, 0.0001],
+        ),
+        // The last bank is a hair below the floor, so it is left out.
+        (
+            &[0.4, 0.3, 0.2, 0.0999, 0.0001, 9e-13],
+            &[0.2, 0.2, 0.3, 0.2999, 0.0001, 0.0],
+        ),
+    ];
+    for (owed, lent) in markets {
+        for target_density in [0.04, 0.3, 0.5] {
+            let sampler = sampler(owed, lent, sparse(target_density, 1_000)).unwrap();
+            for network in sampler.run(|_, network| network.clone()) {
+                let network = network.unwrap();
+                assert!(
+                    network.report.iterations < 50,
+                    "{}",
+                    network.report.iterations
+                );
+                assert_meets(&network, owed, lent);
+            }
+        }
     }
 }
 
@@ -207,6 +370,15 @@ fn ac_020_dense_needs_a_set_of_one() {
 #[test]
 fn ec_006_a_set_of_zero_is_an_error() {
     assert_eq!(rejected(sparse(0.04, 0)), "ensemble_size");
+}
+
+#[test]
+fn ec_006_a_set_that_no_computer_could_hold_is_an_error() {
+    let largest = sparse(0.04, MAX_ENSEMBLE_SIZE);
+    assert!(sampler(&[1.0, 0.0], &[0.0, 1.0], largest).is_ok());
+    for ensemble_size in [MAX_ENSEMBLE_SIZE + 1, 1 << 62, usize::MAX] {
+        assert_eq!(rejected(sparse(0.04, ensemble_size)), "ensemble_size");
+    }
 }
 
 #[test]
@@ -362,6 +534,20 @@ fn ac_013_the_bits_do_not_depend_on_the_threads() {
 }
 
 #[test]
+fn ac_013_the_summary_does_not_depend_on_the_threads() {
+    let (owed, lent) = thirty_banks();
+    let sampler = sampler(&owed, &lent, sparse(0.0, 200)).unwrap();
+    let written = || {
+        let summary = EnsembleNetworkSummary::of(&figures(&sampler)).unwrap();
+        serde_json::to_string(&summary).unwrap()
+    };
+    let alone = with_threads(1, written);
+    for threads in [2, 3, 8] {
+        assert_eq!(with_threads(threads, written), alone, "{threads} threads");
+    }
+}
+
+#[test]
 fn ac_014_network_999_alone_is_the_one_in_the_set() {
     let (owed, lent) = thirty_banks();
     let sampler = sampler(&owed, &lent, sparse(0.1, 1_000)).unwrap();
@@ -510,6 +696,32 @@ fn ac_018_a_failed_network_is_counted_and_leaves_the_bands() {
 }
 
 #[test]
+fn ac_018_the_values_that_no_draw_changes_and_the_band_of_the_density() {
+    let (mut owed, lent) = thirty_banks();
+    owed[0] = 1e-13 * owed.iter().sum::<f64>();
+    // At the minimum, each network has its own number of links.
+    let results = figures(&sampler(&owed, &lent, sparse(0.0, 200)).unwrap());
+    let summary = EnsembleNetworkSummary::of(&results).unwrap();
+    let densities: Vec<f64> = results.iter().flatten().map(|n| n.shape.density).collect();
+    let band = Band::of(&densities).unwrap();
+    assert!(band.p02_5 < band.p97_5, "{band:?}");
+    assert_eq!(summary.network.density, band);
+    assert_eq!(summary.network.replicas_at_minimum_density, 200);
+    assert_eq!(summary.convergence.institutions_below_floor, 1);
+    let (borrowed, given): (f64, f64) = (owed.iter().sum(), lent.iter().sum());
+    let gap = summary.network.interbank_gap_ratio.unwrap();
+    assert!((gap - (given - borrowed) / borrowed).abs() < 1e-12, "{gap}");
+}
+
+#[test]
+fn ec_001_without_a_market_the_gap_of_the_summary_is_null() {
+    let empty = sampler(&[0.0; 3], &[0.0; 3], sparse(0.04, 2)).unwrap();
+    let summary = EnsembleNetworkSummary::of(&figures(&empty)).unwrap();
+    let summary = serde_json::to_value(summary).unwrap();
+    assert_eq!(summary["network"]["interbank_gap_ratio"], Value::Null);
+}
+
+#[test]
 fn ac_018_another_error_is_a_failure_and_not_a_lack_of_convergence() {
     let chain = sampler(&[20.0, 15.0, 0.0], &[0.0, 20.0, 15.0], sparse(0.04, 1)).unwrap();
     let mut results = figures(&chain);
@@ -542,7 +754,7 @@ fn ec_007_a_set_without_networks_has_no_summary() {
 mod properties {
     use proptest::prelude::*;
 
-    use super::common::{as_f64, config, totals, Totals};
+    use super::common::{as_f64, config, totals, uneven_totals, Totals};
     use super::*;
 
     fn draw(
@@ -580,7 +792,24 @@ mod properties {
         }
 
         #[test]
-        fn sc_002_infeasible_in_the_same_cases_as_the_dense_network(totals in totals(30)) {
+        fn sc_002_banks_of_very_different_sizes_always_give_a_network(
+            totals in uneven_totals(12), density in 0.0..=1.0, replica in 0..1_000_usize,
+        ) {
+            let (owed, lent) = (as_f64(&totals.0, 1.0), as_f64(&totals.1, 1.0));
+            match draw(&totals, 1.0, density, replica) {
+                Ok(network) => {
+                    assert_meets(&network, &owed, &lent);
+                    prop_assert!(network.report.iterations < 100, "{}", network.report.iterations);
+                }
+                Err(error) => {
+                    let is_infeasible = matches!(error, ReconstructionError::Infeasible { .. });
+                    prop_assert!(is_infeasible, "{error}");
+                }
+            }
+        }
+
+        #[test]
+        fn sc_002_infeasible_in_the_same_cases_as_the_dense_network(totals in prop_oneof![totals(30), uneven_totals(12)]) {
             let settings = sparse(0.04, 1);
             let (owed, lent) = (as_f64(&totals.0, 1.0), as_f64(&totals.1, 1.0));
             let margins = Margins::new(owed.clone(), lent.clone()).unwrap();

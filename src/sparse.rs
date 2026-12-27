@@ -10,9 +10,12 @@ use crate::reconstruct::Problem;
 
 /// What is left of an amount after subtracting, as a share of the total, when it is only rounding.
 const CRUMB: f64 = 1e-14;
+/// How many times a network is drawn, at most, to reach the exact number of links.
+const DRAWS: usize = 100;
 
 /// The nodes that have something to place, and how much, as a share of the total. A link is a position in a matrix of
 /// debtors by creditors.
+#[derive(Debug)]
 pub(crate) struct Draw {
     /// The node of each row and of each column.
     debtors: Vec<usize>,
@@ -29,22 +32,28 @@ pub(crate) struct Draw {
 /// The links of one network.
 pub(crate) struct Links {
     pub(crate) exists: Vec<bool>,
+    between_banks: usize,
     /// The allocation alone already had more links between banks than the target.
     pub(crate) at_minimum_density: bool,
 }
 
 impl Draw {
+    /// A gap below the floor has no external node to take it. Each side takes half, in proportion to every total: left to
+    /// the last bank of the draw, it could be more than what that bank is allowed to miss.
     pub(crate) fn new(problem: &Problem) -> Self {
-        let side = |totals: &[f64]| -> (Vec<usize>, Vec<f64>) {
+        let (owes, is_owed) = problem.placed_sums();
+        let middle = 0.5 * (owes / problem.total + is_owed / problem.total);
+        let side = |totals: &[f64], sum: f64| -> (Vec<usize>, Vec<f64>) {
+            let scale = middle / sum;
             totals
                 .iter()
                 .enumerate()
                 .filter(|(_, amount)| problem.placed(**amount) > 0.0)
-                .map(|(node, amount)| (node, amount / problem.total))
+                .map(|(node, amount)| (node, amount * scale))
                 .unzip()
         };
-        let (debtors, owed) = side(&problem.owed);
-        let (creditors, lent) = side(&problem.lent);
+        let (debtors, owed) = side(&problem.owed, owes);
+        let (creditors, lent) = side(&problem.lent, is_owed);
         let weights = debtors
             .iter()
             .zip(&owed)
@@ -83,18 +92,55 @@ impl Draw {
         (self.debtors[link / columns], self.creditors[link % columns])
     }
 
-    /// Draws a network with `target` links between banks, or with the fewest that meet the totals if those are more.
+    /// Draws a network with `target` links between banks, or with those of the allocation if they are more.
+    ///
+    /// When some banks close among themselves, a draw can end short of the target although another one would reach it. It then
+    /// starts again, up to [`DRAWS`] times. If none gets there, it is the one that came closest: the totals of three equal
+    /// banks allow 3 links or 6, and never 4.
     pub(crate) fn links(&self, target: usize, rng: &mut ChaCha8Rng) -> Links {
-        let mut exists: Vec<bool> = self
+        let mut best = self.draw_once(target, rng);
+        for _ in 1..DRAWS {
+            if best.between_banks >= target.min(self.pairs_of_banks()) {
+                break;
+            }
+            let other = self.draw_once(target, rng);
+            if (best.between_banks..=target).contains(&other.between_banks) {
+                best = other;
+            }
+        }
+        best
+    }
+
+    fn draw_once(&self, target: usize, rng: &mut ChaCha8Rng) -> Links {
+        let exists: Vec<bool> = self
             .allocate(rng)
             .iter()
             .map(|amount| *amount > 0.0)
             .collect();
-        let at_first = self.add_links(&mut exists, target, rng);
-        Links {
+        let mut links = Links {
+            between_banks: self.count(|link| exists[link]),
             exists,
-            at_minimum_density: at_first > target,
-        }
+            at_minimum_density: false,
+        };
+        links.at_minimum_density = links.between_banks > target;
+        self.add_links(&mut links, target, rng);
+        links
+    }
+
+    fn is_between_banks(&self, link: usize) -> bool {
+        let (debtor, creditor) = self.nodes(link);
+        debtor != self.external && creditor != self.external
+    }
+
+    /// How many links between banks are counted.
+    fn count(&self, is_counted: impl Fn(usize) -> bool) -> usize {
+        (0..self.weights.len())
+            .filter(|link| is_counted(*link) && self.is_between_banks(*link))
+            .count()
+    }
+
+    fn pairs_of_banks(&self) -> usize {
+        self.count(|link| self.weights[link] > 0.0)
     }
 
     /// Hands out every total, one random pair at a time and as much as possible to each pair.
@@ -150,15 +196,18 @@ impl Draw {
         }
     }
 
-    /// Adds links until there are `target` between banks, or no pair of banks is left. Returns how many there were at first.
+    /// Adds links until there are `target` between banks, or no other can be added.
     ///
     /// A large bank is more likely to get one, and less than in proportion to its size.
-    fn add_links(&self, exists: &mut [bool], target: usize, rng: &mut ChaCha8Rng) -> usize {
+    ///
+    /// The allocation may leave groups of banks that close among themselves. What a group owes is then what it is owed, so
+    /// one link from it to another group can only carry 0. It waits, without counting, until others close a cycle with it.
+    fn add_links(&self, links: &mut Links, target: usize, rng: &mut ChaCha8Rng) {
         let middle = median(&self.weights);
         let mut open: Vec<f64> = self
             .weights
             .iter()
-            .zip(exists.iter())
+            .zip(&links.exists)
             .map(|(weight, exists)| {
                 if *exists || *weight == 0.0 {
                     0.0
@@ -167,31 +216,102 @@ impl Draw {
                 }
             })
             .collect();
-        let between_banks = |link: usize| {
-            let (debtor, creditor) = self.nodes(link);
-            debtor != self.external && creditor != self.external
-        };
-        let count = |is_counted: &dyn Fn(usize) -> bool| {
-            (0..self.weights.len())
-                .filter(|link| is_counted(*link) && between_banks(*link))
-                .count()
-        };
-        let at_first = count(&|link| exists[link]);
-        let mut missing = target
-            .saturating_sub(at_first)
-            .min(count(&|link| open[link] > 0.0));
-        while let Some(link) = (missing > 0).then(|| pick(&open, rng)).flatten() {
-            exists[link] = true;
+        let mut groups = Groups::new(&links.exists, self.owed.len(), self.lent.len());
+        let mut waiting: Vec<usize> = Vec::new();
+        let is_bank = |link: &usize| self.is_between_banks(*link);
+        while links.between_banks < target
+            && (self.count(|link| open[link] > 0.0) > 0 || waiting.iter().any(is_bank))
+        {
+            let Some(link) = pick(&open, rng) else { break };
             open[link] = 0.0;
-            missing -= usize::from(between_banks(link));
+            let (from, to) = groups.ends(link);
+            if from == to {
+                links.exists[link] = true;
+                links.between_banks += usize::from(is_bank(&link));
+                continue;
+            }
+            waiting.push(link);
+            let cycle = groups.cycle(&waiting, from, to);
+            let (joined, rest): (Vec<usize>, Vec<usize>) = waiting.iter().partition(|link| {
+                let (from, to) = groups.ends(**link);
+                cycle.contains(&from) && cycle.contains(&to)
+            });
+            let reached = links.between_banks + joined.iter().filter(|link| is_bank(link)).count();
+            if reached > target {
+                // The whole cycle does not fit, and a part of it would carry nothing.
+                waiting.pop();
+                continue;
+            }
+            for link in joined {
+                links.exists[link] = true;
+            }
+            links.between_banks = reached;
+            waiting = rest;
+            groups.join(&cycle);
         }
-        at_first
     }
 }
 
 /// How likely a link is to be added: half for the middle one, and never more than 1 for the largest.
 fn odds(weight: f64, middle: f64) -> f64 {
     weight / (weight + middle)
+}
+
+/// Which rows and columns are joined by links that carry something, whatever the others carry.
+struct Groups {
+    /// The group of each row and then of each column.
+    of: Vec<usize>,
+    rows: usize,
+}
+
+impl Groups {
+    fn new(exists: &[bool], rows: usize, columns: usize) -> Self {
+        let mut groups = Self {
+            of: (0..rows + columns).collect(),
+            rows,
+        };
+        for link in (0..exists.len()).filter(|link| exists[*link]) {
+            let (from, to) = groups.ends(link);
+            groups.join(&[from, to]);
+        }
+        groups
+    }
+
+    /// The group that owes and the group that is owed.
+    fn ends(&self, link: usize) -> (usize, usize) {
+        let columns = self.of.len() - self.rows;
+        (self.of[link / columns], self.of[self.rows + link % columns])
+    }
+
+    /// The groups on some way from `to` back to `from` through `links`. None if there is no way.
+    fn cycle(&self, links: &[usize], from: usize, to: usize) -> Vec<usize> {
+        let ends: Vec<(usize, usize)> = links.iter().map(|link| self.ends(*link)).collect();
+        let after = reached(to, &ends);
+        let backwards: Vec<(usize, usize)> = ends.iter().map(|(a, b)| (*b, *a)).collect();
+        let before = reached(from, &backwards);
+        after.into_iter().filter(|g| before.contains(g)).collect()
+    }
+
+    fn join(&mut self, groups: &[usize]) {
+        for group in self.of.iter_mut().filter(|group| groups.contains(group)) {
+            *group = groups[0];
+        }
+    }
+}
+
+/// Where one gets from `start`, itself included.
+fn reached(start: usize, steps: &[(usize, usize)]) -> Vec<usize> {
+    let mut reached = vec![start];
+    let mut next = 0;
+    while next < reached.len() {
+        for (from, to) in steps {
+            if *from == reached[next] && !reached.contains(to) {
+                reached.push(*to);
+            }
+        }
+        next += 1;
+    }
+    reached
 }
 
 /// A position, with probability proportional to its weight. `None` if every weight is 0.
@@ -225,7 +345,7 @@ mod tests {
 
     fn draw(owed: &[f64], lent: &[f64]) -> Draw {
         let margins = Margins::new(owed.to_vec(), lent.to_vec()).unwrap();
-        Draw::new(&Problem::above_the_floor(&margins))
+        Draw::new(&Problem::for_a_sparse_network(&margins))
     }
 
     /// Six banks: 28 owed and 30 lent, so the external node owes 2. Banks 1, 2 and 4 are on both sides.
@@ -398,6 +518,31 @@ mod tests {
     }
 
     #[test]
+    fn a_link_between_groups_waits_for_a_cycle() {
+        // Three groups: 0 has row 0 and column 0, and so on. A link is row * 3 + column.
+        let exists = [true, false, false, false, true, false, false, false, true];
+        let mut groups = Groups::new(&exists, 3, 3);
+        let of = |link: usize, groups: &Groups| groups.ends(link);
+        let (zero, one, two) = (of(0, &groups).0, of(4, &groups).0, of(8, &groups).0);
+        let cycle = |links: &[usize]| {
+            let (from, to) = groups.ends(links[links.len() - 1]);
+            let cycle = groups.cycle(links, from, to);
+            [zero, one, two].map(|group| cycle.contains(&group))
+        };
+        assert_eq!(cycle(&[1]), [false; 3]);
+        assert_eq!(cycle(&[1, 5]), [false; 3]);
+        assert_eq!(cycle(&[1, 5, 6]), [true; 3], "0 to 1, 1 to 2 and 2 to 0");
+        assert_eq!(
+            cycle(&[1, 5, 3]),
+            [true, true, false],
+            "2 owes nothing back"
+        );
+        groups.join(&[zero, one]);
+        assert_eq!(groups.ends(1), (zero, zero));
+        assert_eq!(groups.ends(5), (zero, two));
+    }
+
+    #[test]
     fn the_extra_links_with_the_external_node_do_not_count() {
         // Bank by bank there is room for 17 links. Some networks reach 12 with more links with the external node than others.
         let draw = six_banks();
@@ -407,6 +552,43 @@ mod tests {
         };
         let counts: Vec<usize> = (0..100).map(external).collect();
         assert!(counts.iter().min() < counts.iter().max(), "{counts:?}");
+    }
+
+    /// How many times in 10,000 draws something happened, as a share.
+    fn how_often(happened: impl Fn(&mut ChaCha8Rng) -> bool) -> f64 {
+        let times = (0..10_000).filter(|replica| happened(&mut replica_rng(1, *replica)));
+        times.count() as f64 / 10_000.0
+    }
+
+    #[test]
+    fn the_allocation_starts_with_large_banks_more_often() {
+        // The pairs weigh 0.72, 0.18, 0.08 and 0.02. The first network comes out if the first pair is the first or the last.
+        let draw = draw(&[9.0, 1.0, 0.0, 0.0], &[0.0, 0.0, 8.0, 2.0]);
+        let share = how_often(|rng| draw.allocate(rng)[2] == 0.0);
+        assert!(
+            (share - 0.74).abs() < 0.015,
+            "{share}: 0.5 if every pair weighed the same"
+        );
+    }
+
+    #[test]
+    fn the_extra_link_follows_the_odds() {
+        // Bank 0 owes everybody else, and banks 0 and 1 owe the last one: a single group, with two pairs left.
+        let draw = draw(&[90.0, 10.0, 0.0, 0.0, 0.0], &[0.0, 0.0, 70.0, 5.0, 25.0]);
+        let exists = [true, true, true, false, false, true];
+        let share = how_often(|rng| {
+            let mut links = Links {
+                between_banks: 4,
+                exists: exists.to_vec(),
+                at_minimum_density: false,
+            };
+            draw.add_links(&mut links, 5, rng);
+            links.exists[3]
+        });
+        // In thousandths, the pairs weigh 630, 45, 225, 70, 5 and 25, so the middle is 57.5.
+        let (large, small) = (70.0 / 127.5, 5.0 / 62.5);
+        let expected = large / (large + small);
+        assert!((share - expected).abs() < 0.015, "{share}, not {expected}");
     }
 
     #[test]

@@ -53,6 +53,37 @@ pub fn totals(most_banks: usize) -> impl Strategy<Value = Totals> {
     prop_oneof![3 => any_totals(most_banks), 1 => totals_near_the_limit()]
 }
 
+/// From one unit to 10^14, with as many small ones as large ones.
+fn uneven_amount() -> impl Strategy<Value = u64> {
+    prop_oneof![1 => Just(0), 4 => (0..=13_u32, 1.0..10.0).prop_map(|(zeros, digits)| (digits * 10_f64.powi(zeros as i32)) as u64)]
+}
+
+/// Banks of very different sizes: as they come, with both sides equal except for a few units, or with each bank owed what
+/// the one before owes, so that some of them close among themselves to the last unit.
+pub fn uneven_totals(most_banks: usize) -> impl Strategy<Value = Totals> {
+    let side = || prop::collection::vec(uneven_amount(), 2..=most_banks);
+    let any = || {
+        (side(), side()).prop_map(|(mut owed, mut lent)| {
+            let banks = owed.len().max(lent.len());
+            owed.resize(banks, 0);
+            lent.resize(banks, 0);
+            (owed, lent)
+        })
+    };
+    let almost_equal = (any(), 0..1_000_u64).prop_map(|((mut owed, mut lent), extra)| {
+        let (borrowed, given) = (owed.iter().sum::<u64>(), lent.iter().sum::<u64>());
+        owed.push(given.saturating_sub(borrowed));
+        lent.push(borrowed.saturating_sub(given) + extra);
+        (owed, lent)
+    });
+    let in_groups = side().prop_map(|owed| {
+        let mut lent = owed.clone();
+        lent.rotate_right(1);
+        (owed, lent)
+    });
+    prop_oneof![any(), almost_equal, in_groups]
+}
+
 pub fn as_f64(side: &[u64], scale: f64) -> Vec<f64> {
     side.iter().map(|amount| *amount as f64 * scale).collect()
 }

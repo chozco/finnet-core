@@ -324,6 +324,13 @@ fn ec_001_no_market_returns_an_empty_network() {
 }
 
 #[test]
+fn ec_002_a_gap_ratio_that_is_not_finite_has_no_value() {
+    // JSON has no way to write infinity.
+    let network = solve(&[1e-300, 0.0], &[0.0, 1e300]).unwrap();
+    assert_eq!(network.report.interbank_gap_ratio, None);
+}
+
+#[test]
 fn ec_002_nobody_borrowed_has_no_gap_ratio() {
     let network = solve(&[0.0, 0.0], &[4.0, 6.0]).unwrap();
     assert_eq!(
@@ -595,7 +602,7 @@ fn plan_002_ec_004_one_active_bank_does_not_divide_by_zero() {
 mod properties {
     use proptest::prelude::*;
 
-    use super::common::{as_f64, config, totals, Totals};
+    use super::common::{as_f64, config, totals, uneven_totals, Totals};
     use super::*;
 
     /// The total, and the bank that owes and is owed the most.
@@ -609,7 +616,7 @@ mod properties {
         #![proptest_config(config("tests/reconstruction.proptest-regressions"))]
 
         #[test]
-        fn sc_001_a_network_that_comes_back_meets_its_totals(totals in totals(50)) {
+        fn sc_001_a_network_that_comes_back_meets_its_totals(totals in prop_oneof![totals(50), uneven_totals(50)]) {
             let (owed, lent) = (as_f64(&totals.0, 1.0), as_f64(&totals.1, 1.0));
             if let Ok(network) = solve(&owed, &lent) {
                 let (borrowed, given): (f64, f64) = (owed.iter().sum(), lent.iter().sum());

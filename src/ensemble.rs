@@ -20,17 +20,23 @@ use crate::sparse::{Draw, Links};
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum NetworkMethod {
-    /// Few links: the fewest that meet the totals, and then more until `target_density`, a share from 0 to 1 of the pairs
-    /// of active banks. The links with the external node do not count.
+    /// Few links: those of a first allocation that meets the totals, and then more until `target_density`, a share from 0 to
+    /// 1 of the pairs of active banks. The links with the external node do not count, and every other one carries something.
+    ///
+    /// With 0 there are only the first ones. They are few, at most one per debtor and one per creditor, and not the fewest
+    /// that there could be. If the totals allow no network with the exact number, it has the closest one below.
     Sparse { target_density: f64 },
     /// Every debtor owes every creditor. There is only one, so the set has to be of 1.
     Dense,
 }
 
+/// The most networks that a set can have. No computer keeps the results of so many: it only rules out a mistaken number.
+pub const MAX_ENSEMBLE_SIZE: usize = u32::MAX as usize;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkSettings {
     pub seed: u64,
-    /// How many networks, 1 or more.
+    /// How many networks, from 1 to [`MAX_ENSEMBLE_SIZE`].
     pub ensemble_size: usize,
     pub method: NetworkMethod,
     /// The error accepted in each node, as a share of its own total. Up to [`MAX_TOLERANCE`].
@@ -45,7 +51,7 @@ impl NetworkSettings {
     fn check(&self) -> Result<(), ReconstructionError> {
         check_settings(self.tolerance, self.max_iterations)?;
         let setting = match self.method {
-            _ if self.ensemble_size == 0 => "ensemble_size",
+            _ if !(1..=MAX_ENSEMBLE_SIZE).contains(&self.ensemble_size) => "ensemble_size",
             NetworkMethod::Dense if self.ensemble_size != 1 => "ensemble_size",
             NetworkMethod::Sparse { target_density } if !(0.0..=1.0).contains(&target_density) => {
                 "target_density"
@@ -65,11 +71,13 @@ pub struct ReplicaError {
 }
 
 /// Draws the networks of some totals. Each one is a function of the totals, the settings and its number.
+#[derive(Debug)]
 pub struct NetworkSampler {
     settings: NetworkSettings,
     source: Source,
 }
 
+#[derive(Debug)]
 enum Source {
     Dense(Margins),
     /// A bank is at the limit, so every network is this one.
@@ -97,7 +105,7 @@ impl NetworkSampler {
                 Source::Dense(margins.clone())
             }
             NetworkMethod::Sparse { target_density } => {
-                let problem = Problem::above_the_floor(margins);
+                let problem = Problem::for_a_sparse_network(margins);
                 let possible = pairs(problem.active_institutions());
                 let target = (target_density * possible as f64).round() as usize;
                 match problem.at_the_limit(settings.tolerance)? {
@@ -145,6 +153,7 @@ impl NetworkSampler {
         let Links {
             exists,
             at_minimum_density,
+            ..
         } = draw.links(target, &mut replica_rng(seed, replica));
         let weight = |(exists, weight): (&bool, &f64)| if *exists { *weight } else { 0.0 };
         let weights: Vec<f64> = exists.iter().zip(&draw.weights).map(weight).collect();

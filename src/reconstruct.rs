@@ -121,7 +121,7 @@ pub struct ReconstructionReport {
     pub iterations: usize,
     /// Everything owed in the network, with the external node.
     pub total: f64,
-    /// (lent - borrowed) / borrowed. `None` if nobody borrowed.
+    /// (lent - borrowed) / borrowed. `None` if nobody borrowed, or so little that the ratio is not finite.
     pub interbank_gap_ratio: Option<f64>,
 }
 
@@ -140,7 +140,7 @@ pub struct NetworkShape {
     pub density: f64,
     /// Share of `links` that have one back. It is 0 if there are none.
     pub reciprocity: f64,
-    /// A sparse network that asked for fewer links than its totals need. Always false in the dense one.
+    /// A sparse network that asked for fewer links than its first allocation has. Always false in the dense one.
     pub at_minimum_density: bool,
 }
 
@@ -198,6 +198,7 @@ pub(crate) fn check_settings(
 }
 
 /// The totals with the external node in, so that both sides add up to `total`.
+#[derive(Debug)]
 pub(crate) struct Problem {
     pub(crate) owed: Vec<f64>,
     pub(crate) lent: Vec<f64>,
@@ -217,22 +218,38 @@ impl Problem {
             lent: with(&margins.lent, (borrowed - lent).max(0.0)),
             // The sum of an empty list is -0.0.
             total: borrowed.max(lent) + 0.0,
-            interbank_gap_ratio: (borrowed > 0.0).then_some((lent - borrowed) / borrowed),
+            interbank_gap_ratio: Some((lent - borrowed) / borrowed).filter(|gap| gap.is_finite()),
             smallest_placed: 0.0,
         }
     }
 
     /// For a network with few links: what is below the floor is not placed, neither a bank nor the gap between both sides.
     /// Rounding alone would create an external node that nobody can serve.
-    pub(crate) fn above_the_floor(margins: &Margins) -> Self {
+    ///
+    /// A bank with almost the whole market may need what those amounts leave room for. Then all of them are placed.
+    pub(crate) fn for_a_sparse_network(margins: &Margins) -> Self {
         let mut problem = Self::with_external_node(margins);
         problem.smallest_placed = problem.floor();
-        let placed = |side: &[f64]| side.iter().map(|amount| problem.placed(*amount)).sum();
-        let (borrowed, lent): (f64, f64) = (placed(&margins.owed), placed(&margins.lent));
         let external = margins.owed.len();
+        (problem.owed[external], problem.lent[external]) = (0.0, 0.0);
+        let (borrowed, lent) = problem.placed_sums();
         problem.owed[external] = problem.placed((lent - borrowed).max(0.0));
         problem.lent[external] = problem.placed((borrowed - lent).max(0.0));
+
+        let (borrowed, lent) = problem.placed_sums();
+        let node = problem.largest_node();
+        if problem.placed(problem.owed[node]) + problem.placed(problem.lent[node])
+            > borrowed.max(lent)
+        {
+            return Self::with_external_node(margins);
+        }
         problem
+    }
+
+    /// Everything owed and everything lent, without what is not placed.
+    pub(crate) fn placed_sums(&self) -> (f64, f64) {
+        let sum = |side: &[f64]| side.iter().map(|amount| self.placed(*amount)).sum();
+        (sum(&self.owed), sum(&self.lent))
     }
 
     /// The amount, or 0 if it is too small to be placed.

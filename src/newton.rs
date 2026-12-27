@@ -48,7 +48,9 @@ impl Totals<'_> {
             let currents = with_sign(&gaps, |node| node < rows);
             let potentials = potentials(self.conductances(&amounts), currents);
             let step = with_sign(&potentials, |node| node >= rows);
-            let length = self.step_length(&amounts, &gaps, &step);
+            let Some(length) = self.step_length(&amounts, &gaps, &step) else {
+                return Amounts { amounts, steps };
+            };
             for (unknown, step) in unknowns.iter_mut().zip(&step) {
                 *unknown += length * step;
             }
@@ -125,22 +127,23 @@ impl Totals<'_> {
     }
 
     /// Halves the step until the function that is minimized falls enough. It computes the change of the function: two values
-    /// that differ in the 16th digit cannot be subtracted.
-    fn step_length(&self, amounts: &[f64], gaps: &[f64], step: &[f64]) -> f64 {
+    /// that differ in the 16th digit cannot be subtracted. `None` if no step makes it fall: the next ones would not either.
+    fn step_length(&self, amounts: &[f64], gaps: &[f64], step: &[f64]) -> Option<f64> {
         let slope: f64 = gaps.iter().zip(step).map(|(gap, step)| gap * step).sum();
         let mut length = 1.0;
-        loop {
+        while length >= SHORTEST_STEP {
             let bend: f64 = amounts
                 .iter()
                 .enumerate()
                 .filter(|(_, amount)| **amount > 0.0)
                 .map(|(link, amount)| amount * above_the_tangent(length * self.at(step, link)))
                 .sum();
-            if bend <= -(1.0 - ACCEPTED_FALL) * length * slope || length < SHORTEST_STEP {
-                return length;
+            if bend <= -(1.0 - ACCEPTED_FALL) * length * slope {
+                return Some(length);
             }
             length /= 2.0;
         }
+        None
     }
 }
 
@@ -283,10 +286,34 @@ mod tests {
     }
 
     #[test]
+    fn half_of_what_the_tolerance_allows_is_the_limit() {
+        // How much the last step but one misses decides the tolerance: one that only half would reject, and one that not even.
+        let (rows, columns) = ([0.5, 0.3, 0.2], [0.4, 0.25, 0.35]);
+        let weight = |k: usize| f64::from(CYCLE[k]) * rows[k / 3] * columns[k % 3];
+        let weights: [f64; 9] = std::array::from_fn(weight);
+        let totals = Totals {
+            rows: &rows,
+            columns: &columns,
+            weights: &weights,
+        };
+        let first = totals.solve(1e-6, 0).amounts;
+        let sides = totals
+            .gaps(&first)
+            .into_iter()
+            .zip(rows.iter().chain(&columns));
+        let missed = sides
+            .map(|(gap, total)| gap.abs() / total)
+            .fold(0.0, f64::max);
+        assert!(missed > 1e-6, "{missed}");
+        assert_eq!(totals.solve(1.9 * missed, 1).steps, 1);
+        assert_eq!(totals.solve(2.1 * missed, 1).steps, 0);
+    }
+
+    #[test]
     fn totals_that_the_links_cannot_meet_end_without_a_panic() {
-        // Column 1 has no link: its factor is infinite, and nothing that comes out is a number that adds up.
+        // Column 1 has no link: its factor is infinite, and no step gets closer. It does not go on until the last one.
         let (amounts, steps) = solve(&[10.0, 5.0], &[10.0, 5.0], &[1, 0, 1, 0], 30);
-        assert_eq!(steps, 30);
+        assert_eq!(steps, 1);
         let second: f64 = amounts[1] + amounts[3];
         assert!((second - 5.0).abs() > 1.0);
     }
@@ -319,7 +346,8 @@ mod tests {
             columns: &[1.0],
             weights: &[1.0],
         };
-        let length = totals.step_length(&[1.0], &[-2.0, 0.0], &[20.0, 0.0]);
+        let step = totals.step_length(&[1.0], &[-2.0, 0.0], &[20.0, 0.0]);
+        let length = step.unwrap();
         let falls = |length: f64| (20.0 * length).exp() - 1.0 - 20.0 * length <= 40.0 * length;
         assert!(falls(length) && !falls(2.0 * length), "{length}");
     }

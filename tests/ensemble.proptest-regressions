@@ -1,0 +1,16 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 120fd031539e5c75d36f1d05a58c5d9d509b27a42231fe9693bb59e2cfe9d01f # shrinks to totals = ([185438773947, 814561226052, 2], [0, 0, 1000000000000])
+cc 47f5fc1164f17c151219e152d27e2fd2be5b8128e82ee6073562204aec847ad1 # shrinks to totals = ([0, 0, 0, 98159553742665], [82, 98159553742517, 66, 99]), density = 0.0, replica = 0
+cc 838bbd26fb44fb09acc4f3e7de53b6ad73917459882adaff44320896554c2390 # shrinks to totals = ([1000000000, 92, 0, 89454044087960, 0, 100, 100, 1000, 0], [0, 1000000000, 92, 0, 89454044087960, 0, 100, 100, 1000]), density = 0.1507137404346821, replica = 183
+cc 84f989077f688dd96f244aee5fb2a5b2d83ea7a5a25780f38f1e5f2403865e00 # shrinks to totals = ([0, 0, 0, 0, 0, 0, 0, 86093822084678], [0, 58, 66, 86093822084554, 0, 0, 0, 87]), density = 0.0, replica = 0
+cc c494dd1641044d141bcb94e9ef136d84138946003d1393c322bd1b1aaf8d2279 # shrinks to totals = ([0, 0, 0, 76620690066748], [65, 76620690066652, 31, 77]), density = 0.0, replica = 0
+cc c5734a928066e6757d8f7e0c0408709430759699b07a2ca89103904ed739f11b # shrinks to totals = ([318079638150, 35499902676, 424023918850, 1289058205561], [140375022008, 576672256599, 572010926954, 712884255947]), density = 0.49484798921635953, replica = 231
+cc c8207ac962a87f616c0d3948e4d8d1bdb347f9e0d9fd41c5cc3db9ec250fd1b9 # shrinks to totals = ([29052, 629400, 19896223137, 3262379], [0, 3262378, 1, 19896223137]), density = 0.47129669661397827, replica = 371
+cc ee6a545e88b65a07c5c4c6d34a12f450003141432edcee47a9087ce92c5731f0 # shrinks to totals = ([0, 0, 999999999999], [186931363092, 813068636908, 1]), density = 0.0, replica = 0
+cc f9a7ed4ff52bfeddedf05528aa52ba13d5eb6608f64ce0ce1b26e2022f376a16 # shrinks to totals = ([0, 0, 0, 0, 35190123750963], [1000000000000, 1, 34190123750927, 35, 36]), density = 0.0, replica = 0
+cc fbf10bcc392cad433ad8752f0c950c17535da941fad44beffd4982c86653dbd4 # shrinks to totals = ([0, 0, 0, 40193632496648], [32, 40193632496606, 10, 41]), density = 0.0, replica = 0
