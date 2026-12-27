@@ -120,7 +120,7 @@ impl Draw {
                     let (i, j) = (link / columns, link % columns);
                     let is_open = owed[i] > 0.0
                         && lent[j] > 0.0
-                        && full.map_or(true, |(row, column)| row == i || column == j);
+                        && full.is_none_or(|(row, column)| row == i || column == j);
                     if is_open {
                         *weight
                     } else {

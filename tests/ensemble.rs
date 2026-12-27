@@ -1,10 +1,18 @@
 //! User stories 2, 3 and 4 of plan 002: sparse networks that are always possible, the same ones in every run, and what they
 //! look like.
 
-use finnet_core::ensemble::{NetworkMethod, NetworkSampler, NetworkSettings};
+mod common;
+
+use std::collections::HashSet;
+
+use finnet_core::ensemble::{
+    Band, EnsembleNetworkSummary, NetworkFigures, NetworkMethod, NetworkSampler, NetworkSettings,
+    ReplicaError, SummaryError,
+};
 use finnet_core::reconstruct::{
     reconstruct_dense, Margins, ReconstructedNetwork, ReconstructionError, MARGIN_FLOOR,
 };
+use serde_json::Value;
 
 const TOLERANCE: f64 = 1e-9;
 
@@ -321,4 +329,286 @@ fn two_replicas_are_two_networks() {
     let (first, second) = (sampler.network(0).unwrap(), sampler.network(1).unwrap());
     assert_ne!(bits(&first), bits(&second));
     assert_eq!(bits(&first), bits(&sampler.network(0).unwrap()));
+}
+
+// ---- US3: the set
+
+/// Runs `work` in a pool of its own. RAYON_NUM_THREADS is read once per process and would not change anything here.
+fn with_threads<T: Send>(threads: usize, work: impl FnOnce() -> T + Send) -> T {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+        .install(work)
+}
+
+fn all_bits(sampler: &NetworkSampler) -> Vec<Vec<u64>> {
+    let networks = sampler.run(|_, network| bits(network));
+    networks.into_iter().map(Result::unwrap).collect()
+}
+
+#[test]
+fn ac_013_the_bits_do_not_depend_on_the_threads() {
+    let (owed, lent) = thirty_banks();
+    let sampler = sampler(&owed, &lent, sparse(0.1, 200)).unwrap();
+    let alone = with_threads(1, || all_bits(&sampler));
+    assert_eq!(alone.len(), 200);
+    for threads in [2, 3, 8] {
+        assert!(
+            with_threads(threads, || all_bits(&sampler)) == alone,
+            "{threads} threads"
+        );
+    }
+}
+
+#[test]
+fn ac_014_network_999_alone_is_the_one_in_the_set() {
+    let (owed, lent) = thirty_banks();
+    let sampler = sampler(&owed, &lent, sparse(0.1, 1_000)).unwrap();
+    let set = all_bits(&sampler);
+    assert_eq!(set[999], bits(&sampler.network(999).unwrap()));
+}
+
+#[test]
+fn ac_014_a_larger_set_only_adds() {
+    let (owed, lent) = thirty_banks();
+    let set = |size: usize| all_bits(&sampler(&owed, &lent, sparse(0.1, size)).unwrap());
+    assert!(set(1_000)[..100] == set(100));
+}
+
+#[test]
+fn ac_015_neighbouring_seeds_share_no_network() {
+    let (owed, lent) = thirty_banks();
+    let set = |seed: u64| {
+        let settings = NetworkSettings {
+            seed,
+            ..sparse(0.1, 500)
+        };
+        all_bits(&sampler(&owed, &lent, settings).unwrap())
+    };
+    let networks: HashSet<Vec<u64>> = set(42).into_iter().chain(set(43)).collect();
+    assert_eq!(networks.len(), 1_000);
+}
+
+#[test]
+fn ac_017_failures_come_in_order_with_their_reason() {
+    let (owed, lent) = thirty_banks();
+    // Enough steps for some networks and not for others.
+    let settings = NetworkSettings {
+        max_iterations: 5,
+        ..sparse(0.05, 200)
+    };
+    let sampler = sampler(&owed, &lent, settings).unwrap();
+    let run = || sampler.run(|replica, network| (replica, network.report.iterations));
+    let first = with_threads(1, run);
+    let failed = first.iter().filter(|result| result.is_err()).count();
+    assert!((20..=180).contains(&failed), "{failed} of 200");
+    for (replica, result) in first.iter().enumerate() {
+        match result {
+            Ok((number, steps)) => assert!(*number == replica && *steps <= 5),
+            Err(error) => {
+                assert_eq!(error.replica, replica);
+                assert_eq!(error.source, sampler.network(replica).unwrap_err());
+                assert!(matches!(
+                    &error.source,
+                    ReconstructionError::NotConverged { .. }
+                ));
+                assert!(error
+                    .to_string()
+                    .starts_with(&format!("network {replica}: ")));
+            }
+        }
+    }
+    for _ in 0..20 {
+        assert_eq!(with_threads(8, run), first);
+    }
+}
+
+// ---- US4: what the networks look like
+
+fn assert_band(values: &[f64], expected: [f64; 3]) {
+    let band = Band::of(values).unwrap();
+    for (value, expected) in [band.p02_5, band.median, band.p97_5].iter().zip(expected) {
+        assert!((value - expected).abs() <= 1e-12, "{values:?}: {band:?}");
+    }
+}
+
+#[test]
+fn ac_019_the_band_is_the_one_of_numpy() {
+    // numpy.percentile(values, [2.5, 50, 97.5])
+    assert_band(&[1.0, 2.0, 3.0, 4.0], [1.075, 2.5, 3.925]);
+    assert_band(&[0.1, 0.4, 0.2, 0.9, 0.7], [0.11, 0.4, 0.88]);
+    assert_band(&[5.0], [5.0, 5.0, 5.0]);
+}
+
+#[test]
+fn ac_019_there_is_no_band_without_values_or_with_one_that_is_not_a_number() {
+    for values in [vec![], vec![1.0, f64::NAN], vec![f64::INFINITY]] {
+        assert_eq!(Band::of(&values), None, "{values:?}");
+    }
+}
+
+fn figures(sampler: &NetworkSampler) -> Vec<Result<NetworkFigures, ReplicaError>> {
+    sampler.run(|_, network| NetworkFigures::of(network))
+}
+
+#[test]
+fn ac_018_the_names_are_those_of_the_contract() {
+    const EXAMPLE: &str = include_str!("fixtures/ensemble-contagion-summary.example.json");
+    let example: Value = serde_json::from_str(EXAMPLE).unwrap();
+    // The example is the three-bank chain, 1,000 times at 4 %.
+    let chain = sampler(&[20.0, 15.0, 0.0], &[0.0, 20.0, 15.0], sparse(0.04, 1_000)).unwrap();
+    let summary = EnsembleNetworkSummary::of(&figures(&chain)).unwrap();
+    let summary = serde_json::to_value(summary).unwrap();
+    assert_eq!(summary["replicas"], example["replicas"]);
+    assert_eq!(summary["network"], example["network"]);
+    let mut convergence = example["convergence"].clone();
+    // It belongs to the channels of plan 003.
+    assert!(convergence
+        .as_object_mut()
+        .unwrap()
+        .remove("max_residual")
+        .is_some());
+    let names =
+        |block: &Value| -> Vec<String> { block.as_object().unwrap().keys().cloned().collect() };
+    assert_eq!(names(&summary["convergence"]), names(&convergence));
+    assert_eq!(summary.as_object().unwrap().len(), 3);
+}
+
+#[test]
+fn ac_018_a_failed_network_is_counted_and_leaves_the_bands() {
+    let (owed, lent) = thirty_banks();
+    let settings = NetworkSettings {
+        max_iterations: 5,
+        ..sparse(0.05, 200)
+    };
+    let results = figures(&sampler(&owed, &lent, settings).unwrap());
+    let summary = EnsembleNetworkSummary::of(&results).unwrap();
+    let completed: Vec<&NetworkFigures> = results.iter().flatten().collect();
+    assert_eq!(summary.replicas.requested, 200);
+    assert_eq!(summary.replicas.completed, completed.len());
+    assert_eq!(summary.replicas.failed, 200 - completed.len());
+    assert_eq!(
+        summary.convergence.unconverged_replicas,
+        summary.replicas.failed
+    );
+
+    let list = |value: fn(&NetworkFigures) -> f64| -> Vec<f64> {
+        completed.iter().map(|network| value(network)).collect()
+    };
+    let largest = |values: Vec<f64>| values.into_iter().fold(0.0, f64::max);
+    let reciprocity = list(|network| network.shape.reciprocity);
+    assert!(reciprocity.iter().any(|share| *share > 0.0));
+    assert_eq!(Some(summary.network.reciprocity), Band::of(&reciprocity));
+    let own = largest(list(|network| network.report.max_error_vs_own_margin));
+    assert_eq!(summary.convergence.max_error_vs_own_margin, own);
+    let rows = largest(list(|network| network.report.max_row_error));
+    let columns = largest(list(|network| network.report.max_column_error));
+    assert_eq!(summary.convergence.max_error_vs_total, rows.max(columns));
+    assert_eq!(summary.network.active_institutions, 30);
+    assert_eq!(summary.network.replicas_at_minimum_density, 0);
+}
+
+#[test]
+fn ac_018_another_error_is_a_failure_and_not_a_lack_of_convergence() {
+    let chain = sampler(&[20.0, 15.0, 0.0], &[0.0, 20.0, 15.0], sparse(0.04, 1)).unwrap();
+    let mut results = figures(&chain);
+    results.push(Err(ReplicaError {
+        replica: 1,
+        source: ReconstructionError::InvalidSettings { setting: "replica" },
+    }));
+    let summary = EnsembleNetworkSummary::of(&results).unwrap();
+    assert_eq!(summary.replicas.failed, 1);
+    assert_eq!(summary.convergence.unconverged_replicas, 0);
+}
+
+#[test]
+fn ec_007_a_set_without_networks_has_no_summary() {
+    let (owed, lent) = thirty_banks();
+    let settings = NetworkSettings {
+        max_iterations: 1,
+        ..sparse(0.05, 5)
+    };
+    let results = figures(&sampler(&owed, &lent, settings).unwrap());
+    let error = EnsembleNetworkSummary::of(&results).unwrap_err();
+    assert!(error.to_string().contains("network 0: "), "{error}");
+    let first = results.into_iter().next().unwrap().unwrap_err();
+    assert_eq!(error, SummaryError::NoNetwork { first });
+    assert_eq!(EnsembleNetworkSummary::of(&[]), Err(SummaryError::Empty));
+}
+
+// ---- SC-002: 10,000 random markets for each property
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::common::{as_f64, config, totals, Totals};
+    use super::*;
+
+    fn draw(
+        totals: &Totals,
+        unit: f64,
+        target_density: f64,
+        replica: usize,
+    ) -> Result<ReconstructedNetwork, ReconstructionError> {
+        let settings = sparse(target_density, replica + 1);
+        let (owed, lent) = (as_f64(&totals.0, unit), as_f64(&totals.1, unit));
+        sampler(&owed, &lent, settings)?.network(replica)
+    }
+
+    proptest! {
+        #![proptest_config(config("tests/ensemble.proptest-regressions"))]
+
+        #[test]
+        fn sc_002_totals_with_a_solution_always_give_a_network(
+            totals in totals(30), density in 0.0..=1.0, replica in 0..1_000_usize,
+        ) {
+            match draw(&totals, 1.0, density, replica) {
+                Ok(network) => {
+                    assert_meets(&network, &as_f64(&totals.0, 1.0), &as_f64(&totals.1, 1.0));
+                    let shape = &network.shape;
+                    let banks = shape.active_institutions as f64;
+                    let target = (density * banks * (banks - 1.0)).round() as usize;
+                    // Without room for the target there are fewer, and with a larger minimum it says so.
+                    prop_assert_eq!(shape.at_minimum_density, shape.links > target);
+                }
+                Err(error) => {
+                    let is_infeasible = matches!(error, ReconstructionError::Infeasible { .. });
+                    prop_assert!(is_infeasible, "{error}");
+                }
+            }
+        }
+
+        #[test]
+        fn sc_002_infeasible_in_the_same_cases_as_the_dense_network(totals in totals(30)) {
+            let settings = sparse(0.04, 1);
+            let (owed, lent) = (as_f64(&totals.0, 1.0), as_f64(&totals.1, 1.0));
+            let margins = Margins::new(owed.clone(), lent.clone()).unwrap();
+            // One round is enough to know whether there is a network.
+            let dense = match reconstruct_dense(&margins, TOLERANCE, 1).err() {
+                Some(ReconstructionError::NotConverged { .. }) => None,
+                other => other,
+            };
+            prop_assert_eq!(sampler(&owed, &lent, settings).err(), dense);
+        }
+
+        #[test]
+        fn sc_002_the_unit_of_the_amounts_does_not_matter(
+            totals in totals(30), density in 0.0..=1.0, replica in 0..1_000_usize,
+        ) {
+            // 1,024 is a power of two, so nothing is rounded and both runs have to match exactly.
+            let (network, scaled) = (draw(&totals, 1.0, density, replica), draw(&totals, 1_024.0, density, replica));
+            match (network, scaled) {
+                (Ok(network), Ok(scaled)) => {
+                    let expected: Vec<f64> = network.liabilities.iter().map(|amount| amount * 1_024.0).collect();
+                    prop_assert_eq!(scaled.liabilities, expected);
+                    prop_assert_eq!(scaled.shape, network.shape);
+                }
+                (Err(error), Err(scaled)) => {
+                    prop_assert_eq!(std::mem::discriminant(&error), std::mem::discriminant(&scaled));
+                }
+                (one, other) => prop_assert!(false, "{one:?} against {other:?}"),
+            }
+        }
+    }
 }

@@ -461,7 +461,6 @@ fn plan_002_ac_003_dollar_reserves_are_not_counted_twice() {
 #[test]
 fn plan_002_ac_003_the_limit_of_a_part_holds_for_decimals_too() {
     // (0.2 - 0.1) + 0.2 is more than 0.3 in binary.
-    assert!((0.2 - 0.1) + 0.2 > 0.3);
     let amounts = [
         ("liquid_assets", 0.3),
         ("central_bank_reserves", 0.2),

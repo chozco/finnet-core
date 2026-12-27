@@ -5,11 +5,14 @@
 
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::newton::{Amounts, Totals};
 use crate::reconstruct::{
-    check_settings, pairs, reconstruct_dense, Margins, Problem, ReconstructedNetwork,
-    ReconstructionError,
+    check_settings, pairs, reconstruct_dense, Margins, NetworkShape, Problem, ReconstructedNetwork,
+    ReconstructionError, ReconstructionReport,
 };
 use crate::sparse::{Draw, Links};
 
@@ -51,6 +54,14 @@ impl NetworkSettings {
         };
         Err(ReconstructionError::InvalidSettings { setting })
     }
+}
+
+/// Why one network of the set did not come out. The others are not affected, and nobody draws a replacement.
+#[derive(Debug, Clone, PartialEq, Error)]
+#[error("network {replica}: {source}")]
+pub struct ReplicaError {
+    pub replica: usize,
+    pub source: ReconstructionError,
 }
 
 /// Draws the networks of some totals. Each one is a function of the totals, the settings and its number.
@@ -153,6 +164,176 @@ impl NetworkSampler {
         let mut network = problem.prove(liabilities, steps, tolerance)?;
         network.shape.at_minimum_density = at_minimum_density;
         Ok(network)
+    }
+
+    /// Draws the whole set in parallel and gives each network to `visit`, which returns what is worth keeping: the networks
+    /// themselves are not kept. The results come in the order of the replicas, each with its value or its error.
+    ///
+    /// Whoever adds up the results has to do it in that order and outside the parallel part, or the last digits will depend
+    /// on the threads.
+    pub fn run<T: Send>(
+        &self,
+        visit: impl Fn(usize, &ReconstructedNetwork) -> T + Sync,
+    ) -> Vec<Result<T, ReplicaError>> {
+        (0..self.settings.ensemble_size)
+            .into_par_iter()
+            .map(|replica| match self.network(replica) {
+                Ok(network) => Ok(visit(replica, &network)),
+                Err(source) => Err(ReplicaError { replica, source }),
+            })
+            .collect()
+    }
+}
+
+/// What the summary needs of each network. [`NetworkFigures::of`] is what to keep in [`NetworkSampler::run`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct NetworkFigures {
+    pub shape: NetworkShape,
+    pub report: ReconstructionReport,
+}
+
+impl NetworkFigures {
+    pub fn of(network: &ReconstructedNetwork) -> Self {
+        Self {
+            shape: network.shape.clone(),
+            report: network.report.clone(),
+        }
+    }
+}
+
+/// The middle of some values, and the range that leaves out 2.5 % of them on each side.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Band {
+    pub p02_5: f64,
+    pub median: f64,
+    pub p97_5: f64,
+}
+
+impl Band {
+    /// Interpolates between the two nearest values, as NumPy does by default. `None` if there are no values or one of them is
+    /// not finite.
+    pub fn of(values: &[f64]) -> Option<Self> {
+        if values.is_empty() || values.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        let mut sorted = values.to_vec();
+        sorted.sort_by(f64::total_cmp);
+        let at = |share: f64| {
+            let position = share * (sorted.len() - 1) as f64;
+            let (low, high) = (position.floor(), position.ceil());
+            let (below, above) = (sorted[low as usize], sorted[high as usize]);
+            below + (above - below) * (position - low)
+        };
+        Some(Self {
+            p02_5: at(0.025),
+            median: at(0.5),
+            p97_5: at(0.975),
+        })
+    }
+}
+
+/// What the networks of a set look like: the blocks of the `EnsembleContagionSummary` 1.1 that do not depend on a shock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct EnsembleNetworkSummary {
+    pub replicas: ReplicaCounts,
+    pub network: NetworkSummary,
+    pub convergence: ConvergenceSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ReplicaCounts {
+    pub requested: usize,
+    pub completed: usize,
+    pub failed: usize,
+}
+
+/// The bands are over the networks that came out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct NetworkSummary {
+    pub active_institutions: usize,
+    pub density: Band,
+    pub reciprocity: Band,
+    pub replicas_at_minimum_density: usize,
+    pub interbank_gap_ratio: Option<f64>,
+}
+
+/// The errors are the largest of the networks that came out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ConvergenceSummary {
+    /// Networks that failed because the steps were not enough.
+    pub unconverged_replicas: usize,
+    pub max_error_vs_total: f64,
+    pub max_error_vs_own_margin: f64,
+    pub institutions_below_floor: usize,
+}
+
+/// Why there is nothing to summarize.
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
+pub enum SummaryError {
+    #[error("no network came out. The first error was in {first}")]
+    NoNetwork { first: ReplicaError },
+    #[error("there are no networks to summarize")]
+    Empty,
+}
+
+impl EnsembleNetworkSummary {
+    /// Summarizes the results of [`NetworkSampler::run`], in their order.
+    pub fn of(results: &[Result<NetworkFigures, ReplicaError>]) -> Result<Self, SummaryError> {
+        let networks: Vec<&NetworkFigures> = results.iter().flatten().collect();
+        let failures = || results.iter().filter_map(|result| result.as_ref().err());
+        let no_network = || match failures().next() {
+            Some(first) => SummaryError::NoNetwork {
+                first: first.clone(),
+            },
+            None => SummaryError::Empty,
+        };
+        let band = |value: fn(&NetworkFigures) -> f64| {
+            let values: Vec<f64> = networks.iter().map(|network| value(network)).collect();
+            Band::of(&values)
+        };
+        let largest = |error: fn(&ReconstructionReport) -> f64| {
+            networks
+                .iter()
+                .map(|network| error(&network.report))
+                .fold(0.0, f64::max)
+        };
+        // What does not depend on the draw is the same in every network.
+        let any = *networks.first().ok_or_else(no_network)?;
+        Ok(Self {
+            replicas: ReplicaCounts {
+                requested: results.len(),
+                completed: networks.len(),
+                failed: results.len() - networks.len(),
+            },
+            network: NetworkSummary {
+                active_institutions: any.shape.active_institutions,
+                density: band(|network| network.shape.density).ok_or_else(no_network)?,
+                reciprocity: band(|network| network.shape.reciprocity).ok_or_else(no_network)?,
+                replicas_at_minimum_density: networks
+                    .iter()
+                    .filter(|network| network.shape.at_minimum_density)
+                    .count(),
+                interbank_gap_ratio: any.report.interbank_gap_ratio,
+            },
+            convergence: ConvergenceSummary {
+                unconverged_replicas: failures()
+                    .filter(|error| {
+                        matches!(error.source, ReconstructionError::NotConverged { .. })
+                    })
+                    .count(),
+                max_error_vs_total: largest(|report| {
+                    report.max_row_error.max(report.max_column_error)
+                }),
+                max_error_vs_own_margin: largest(|report| report.max_error_vs_own_margin),
+                institutions_below_floor: any.report.institutions_below_floor,
+            },
+        })
     }
 }
 

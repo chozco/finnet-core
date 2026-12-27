@@ -1,6 +1,8 @@
 //! A network comes with its proof, and an impossible one is declared: user stories 2 and 3 of plan 001. Plan 002 measures
 //! each bank against its own totals: the tests that come from it say so.
 
+mod common;
+
 use finnet_core::reconstruct::{
     reconstruct_dense, MarginSide, Margins, ReconstructedNetwork, ReconstructionError,
     MARGIN_FLOOR, MAX_TOLERANCE,
@@ -586,62 +588,9 @@ fn plan_002_ec_004_one_active_bank_does_not_divide_by_zero() {
 
 mod properties {
     use proptest::prelude::*;
-    use proptest::test_runner::FileFailurePersistence;
 
+    use super::common::{as_f64, config, totals, Totals};
     use super::*;
-
-    /// Whole amounts, up to 10^12: their sums are exact, so the test can decide without rounding.
-    type Totals = (Vec<u64>, Vec<u64>);
-
-    fn amount() -> impl Strategy<Value = u64> {
-        prop_oneof![1 => Just(0), 2 => 0..=1_000_000_000_000_u64]
-    }
-
-    fn side(banks: std::ops::RangeInclusive<usize>) -> impl Strategy<Value = Totals> {
-        banks.prop_flat_map(|n| {
-            (
-                prop::collection::vec(amount(), n),
-                prop::collection::vec(amount(), n),
-            )
-        })
-    }
-
-    /// Any network of 2 to 50 banks, with or without a gap between both sides.
-    fn any_totals() -> impl Strategy<Value = Totals> {
-        (side(2..=50), any::<bool>()).prop_map(|((mut owed, mut lent), balanced)| {
-            if balanced {
-                let (borrowed, given) = (owed.iter().sum::<u64>(), lent.iter().sum::<u64>());
-                owed[0] += given.saturating_sub(borrowed);
-                lent[1] += borrowed.saturating_sub(given);
-            }
-            (owed, lent)
-        })
-    }
-
-    /// A bank that owes and is owed almost the whole total: at the limit, a hair away or some way below it.
-    fn totals_near_the_limit() -> impl Strategy<Value = Totals> {
-        let step = prop_oneof![
-            3 => Just(0_i64),
-            2 => -3..=3_i64,
-            2 => -1_000_000..=1_000_000_i64,
-            2 => -100_000_000_000..=0_i64,
-        ];
-        (side(1..=6), step.clone(), step).prop_map(|((mut owed, mut lent), to_owed, to_lent)| {
-            let hub_owed = lent.iter().sum::<u64>().saturating_add_signed(to_owed);
-            let hub_lent = owed.iter().sum::<u64>().saturating_add_signed(to_lent);
-            owed.push(hub_owed);
-            lent.push(hub_lent);
-            (owed, lent)
-        })
-    }
-
-    fn totals() -> impl Strategy<Value = Totals> {
-        prop_oneof![3 => any_totals(), 1 => totals_near_the_limit()]
-    }
-
-    fn as_f64(side: &[u64], scale: f64) -> Vec<f64> {
-        side.iter().map(|amount| *amount as f64 * scale).collect()
-    }
 
     /// The total, and the bank that owes and is owed the most.
     fn total_and_hub((owed, lent): &Totals) -> (u64, usize) {
@@ -650,21 +599,11 @@ mod properties {
         (total, hub.unwrap())
     }
 
-    fn config() -> ProptestConfig {
-        ProptestConfig {
-            cases: 10_000,
-            failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
-                "tests/reconstruction.proptest-regressions",
-            ))),
-            ..ProptestConfig::default()
-        }
-    }
-
     proptest! {
-        #![proptest_config(config())]
+        #![proptest_config(config("tests/reconstruction.proptest-regressions"))]
 
         #[test]
-        fn sc_001_a_network_that_comes_back_meets_its_totals(totals in totals()) {
+        fn sc_001_a_network_that_comes_back_meets_its_totals(totals in totals(50)) {
             let (owed, lent) = (as_f64(&totals.0, 1.0), as_f64(&totals.1, 1.0));
             if let Ok(network) = solve(&owed, &lent) {
                 let (borrowed, given): (f64, f64) = (owed.iter().sum(), lent.iter().sum());
@@ -675,7 +614,7 @@ mod properties {
         }
 
         #[test]
-        fn sc_001_infeasible_if_and_only_if_a_bank_exceeds_the_total(totals in totals()) {
+        fn sc_001_infeasible_if_and_only_if_a_bank_exceeds_the_total(totals in totals(50)) {
             let (total, hub) = total_and_hub(&totals);
             let (owed, lent) = (totals.0[hub], totals.1[hub]);
             // The only network of the limit misses both totals of that bank by the same: what it exceeds, or falls short.
@@ -698,7 +637,7 @@ mod properties {
         }
 
         #[test]
-        fn sc_001_the_unit_of_the_amounts_does_not_matter(totals in totals()) {
+        fn sc_001_the_unit_of_the_amounts_does_not_matter(totals in totals(50)) {
             // 1,024 is a power of two, so nothing is rounded and both runs have to match exactly.
             let network = solve(&as_f64(&totals.0, 1.0), &as_f64(&totals.1, 1.0));
             let scaled = solve(&as_f64(&totals.0, 1024.0), &as_f64(&totals.1, 1024.0));
