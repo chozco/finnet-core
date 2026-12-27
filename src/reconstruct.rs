@@ -176,16 +176,7 @@ pub fn reconstruct_dense(
     tolerance: f64,
     max_iterations: usize,
 ) -> Result<ReconstructedNetwork, ReconstructionError> {
-    if !(tolerance > 0.0 && tolerance <= MAX_TOLERANCE) {
-        return Err(ReconstructionError::InvalidSettings {
-            setting: "tolerance",
-        });
-    }
-    if max_iterations == 0 {
-        return Err(ReconstructionError::InvalidSettings {
-            setting: "max_iterations",
-        });
-    }
+    check_settings(tolerance, max_iterations)?;
     let problem = Problem::with_external_node(margins);
     match problem.at_the_limit(tolerance)? {
         Some(network) => Ok(network),
@@ -193,16 +184,31 @@ pub fn reconstruct_dense(
     }
 }
 
+pub(crate) fn check_settings(
+    tolerance: f64,
+    max_iterations: usize,
+) -> Result<(), ReconstructionError> {
+    let in_range = |holds: bool, setting: &'static str| {
+        holds
+            .then_some(())
+            .ok_or(ReconstructionError::InvalidSettings { setting })
+    };
+    in_range(tolerance > 0.0 && tolerance <= MAX_TOLERANCE, "tolerance")?;
+    in_range(max_iterations > 0, "max_iterations")
+}
+
 /// The totals with the external node in, so that both sides add up to `total`.
-struct Problem {
-    owed: Vec<f64>,
-    lent: Vec<f64>,
-    total: f64,
+pub(crate) struct Problem {
+    pub(crate) owed: Vec<f64>,
+    pub(crate) lent: Vec<f64>,
+    pub(crate) total: f64,
     interbank_gap_ratio: Option<f64>,
+    /// A smaller amount is not placed in the network. It is still measured.
+    smallest_placed: f64,
 }
 
 impl Problem {
-    fn with_external_node(margins: &Margins) -> Self {
+    pub(crate) fn with_external_node(margins: &Margins) -> Self {
         let borrowed: f64 = margins.owed.iter().sum();
         let lent: f64 = margins.lent.iter().sum();
         let with = |side: &[f64], external: f64| [side, &[external]].concat();
@@ -212,7 +218,39 @@ impl Problem {
             // The sum of an empty list is -0.0.
             total: borrowed.max(lent) + 0.0,
             interbank_gap_ratio: (borrowed > 0.0).then_some((lent - borrowed) / borrowed),
+            smallest_placed: 0.0,
         }
+    }
+
+    /// For a network with few links: what is below the floor is not placed, neither a bank nor the gap between both sides.
+    /// Rounding alone would create an external node that nobody can serve.
+    pub(crate) fn above_the_floor(margins: &Margins) -> Self {
+        let mut problem = Self::with_external_node(margins);
+        problem.smallest_placed = problem.floor();
+        let placed = |side: &[f64]| side.iter().map(|amount| problem.placed(*amount)).sum();
+        let (borrowed, lent): (f64, f64) = (placed(&margins.owed), placed(&margins.lent));
+        let external = margins.owed.len();
+        problem.owed[external] = problem.placed((lent - borrowed).max(0.0));
+        problem.lent[external] = problem.placed((borrowed - lent).max(0.0));
+        problem
+    }
+
+    /// The amount, or 0 if it is too small to be placed.
+    pub(crate) fn placed(&self, amount: f64) -> f64 {
+        if amount >= self.smallest_placed {
+            amount
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn active_institutions(&self) -> usize {
+        self.active_banks().count()
+    }
+
+    fn active_banks(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.owed.len() - 1)
+            .filter(|i| self.is_active(self.owed[*i]) || self.is_active(self.lent[*i]))
     }
 
     /// The node that owes and is owed the most. No one lends to itself, so if this one fits, there is a network.
@@ -229,7 +267,7 @@ impl Problem {
 
     /// At the limit there is only one network, and no method gets there step by step. Below it, that network misses its
     /// totals and this is `None`; above it, there is none.
-    fn at_the_limit(
+    pub(crate) fn at_the_limit(
         &self,
         tolerance: f64,
     ) -> Result<Option<ReconstructedNetwork>, ReconstructionError> {
@@ -254,8 +292,8 @@ impl Problem {
         let size = self.owed.len();
         let mut matrix = vec![0.0; size * size];
         for node in (0..size).filter(|node| *node != hub) {
-            matrix[hub * size + node] = self.lent[node];
-            matrix[node * size + hub] = self.owed[node];
+            matrix[hub * size + node] = self.placed(self.lent[node]);
+            matrix[node * size + hub] = self.placed(self.owed[node]);
         }
         matrix
     }
@@ -306,7 +344,7 @@ impl Problem {
     }
 
     /// The only way out for a matrix: measured, and back only if every node meets its total.
-    fn prove(
+    pub(crate) fn prove(
         &self,
         liabilities: Vec<f64>,
         iterations: usize,
@@ -331,9 +369,7 @@ impl Problem {
     fn shape(&self, matrix: &[f64]) -> NetworkShape {
         let size = self.owed.len();
         let external = size - 1;
-        let active: Vec<usize> = (0..external)
-            .filter(|i| self.is_active(self.owed[*i]) || self.is_active(self.lent[*i]))
-            .collect();
+        let active: Vec<usize> = self.active_banks().collect();
         let owes = |debtor: usize, creditor: usize| matrix[debtor * size + creditor] > 0.0;
         let (mut links, mut returned, mut external_links) = (0, 0, 0);
         for &i in &active {
