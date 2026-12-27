@@ -163,7 +163,7 @@ impl Draw {
                 if *exists || *weight == 0.0 {
                     0.0
                 } else {
-                    weight / (weight + middle)
+                    odds(*weight, middle)
                 }
             })
             .collect();
@@ -187,6 +187,11 @@ impl Draw {
         }
         at_first
     }
+}
+
+/// How likely a link is to be added: half for the middle one, and never more than 1 for the largest.
+fn odds(weight: f64, middle: f64) -> f64 {
+    weight / (weight + middle)
 }
 
 /// A position, with probability proportional to its weight. `None` if every weight is 0.
@@ -372,11 +377,15 @@ mod tests {
     fn ec_005_every_pair_is_used_and_no_more() {
         // 4 debtors by 5 creditors, less the 3 that are the same bank. The external node has 5 more, and never counts.
         let draw = six_banks();
+        let mut links_with_external = Vec::new();
         for replica in 0..50 {
             let links = draw.links(30, &mut replica_rng(1, replica));
             assert_eq!(links_between_banks(&draw, &links.exists), 17);
             assert!(!links.at_minimum_density);
+            links_with_external.push(links.exists.iter().filter(|exists| **exists).count() - 17);
         }
+        // The draw ends with the last pair of banks, even if the external node could still get more.
+        assert!(links_with_external.iter().any(|links| *links < 5));
     }
 
     #[test]
@@ -398,6 +407,13 @@ mod tests {
         };
         let counts: Vec<usize> = (0..100).map(external).collect();
         assert!(counts.iter().min() < counts.iter().max(), "{counts:?}");
+    }
+
+    #[test]
+    fn a_link_three_times_the_middle_one_is_not_three_times_as_likely() {
+        assert_eq!(odds(2.0, 2.0), 0.5);
+        assert_eq!(odds(6.0, 2.0), 0.75);
+        assert_eq!(odds(1.0, 3.0), 0.25);
     }
 
     #[test]
