@@ -302,6 +302,16 @@ mod tests {
     }
 
     #[test]
+    fn a_small_step_keeps_its_digits() {
+        // exp(z) - 1 - z = z^2 / 2 + z^3 / 6 + ... Subtracting, a z of 1e-15 has no digits left.
+        for z in [1e-15, -1e-14, 1e-9, 1e-6, 2e-5, -2e-5, 1e-3] {
+            let series = z * z / 2.0 * (1.0 + z / 3.0 + z * z / 12.0);
+            let ratio = above_the_tangent(z) / series;
+            assert!((ratio - 1.0).abs() < 1e-5, "{z}: {ratio}");
+        }
+    }
+
+    #[test]
     fn a_long_step_is_halved() {
         // An amount of 1 whose total is 3, and a step that would multiply it by exp(20).
         let totals = Totals {

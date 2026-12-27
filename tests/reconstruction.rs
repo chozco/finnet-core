@@ -447,6 +447,12 @@ fn plan_002_a_total_at_the_floor_is_not_below_it() {
 }
 
 #[test]
+fn plan_002_a_gap_below_the_floor_is_not_a_bank() {
+    let network = solve(&[1e12, 0.0], &[0.0, 1e12 + 0.5]).unwrap();
+    assert_eq!(network.report.institutions_below_floor, 0);
+}
+
+#[test]
 fn ac_005_the_tolerance_is_the_limit_of_what_comes_back() {
     // After some rounds that leave an error of e, a tolerance of e needs no more of them and a tighter one does.
     let margins = Margins::new(vec![30.0, 20.0, 0.0, 50.0], vec![25.0, 25.0, 40.0, 10.0]).unwrap();
