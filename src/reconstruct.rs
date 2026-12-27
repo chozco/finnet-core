@@ -7,8 +7,11 @@ use std::fmt;
 
 use thiserror::Error;
 
-/// The loosest tolerance accepted, the one the `StressSpec` contract allows.
-const MAX_TOLERANCE: f64 = 1e-3;
+/// The loosest tolerance accepted, as a share of each node's own total. The `StressSpec` contract sets it.
+pub const MAX_TOLERANCE: f64 = 1e-6;
+
+/// An error that is always accepted, as a share of the network's total. Below it, an amount is only rounding.
+pub const MARGIN_FLOOR: f64 = 1e-12;
 
 /// Which of the two lists of totals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,12 +105,18 @@ fn checked(mut margins: Vec<f64>, side: MarginSide) -> Result<Vec<f64>, Reconstr
     Ok(margins)
 }
 
-/// How well a matrix meets its totals. The errors are a fraction of `total`, measured on the finished matrix.
+/// How well a matrix meets its totals, measured on the finished matrix.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ReconstructionReport {
+    /// The largest error of a row, as a fraction of `total`.
     pub max_row_error: f64,
+    /// The largest error of a column, as a fraction of `total`.
     pub max_column_error: f64,
+    /// The largest error of a node, as a fraction of what it owes or is owed. Totals below the floor are not counted.
+    pub max_error_vs_own_margin: f64,
+    /// Institutions that owe or are owed something, and less than [`MARGIN_FLOOR`] of `total`.
+    pub institutions_below_floor: usize,
     /// Rounds of RAS. 0 when the only possible network was written directly.
     pub iterations: usize,
     /// Everything owed in the network, with the external node.
@@ -116,7 +125,8 @@ pub struct ReconstructionReport {
     pub interbank_gap_ratio: Option<f64>,
 }
 
-/// A network that meets its totals within the tolerance asked for. Only this module builds one.
+/// A network that meets its totals: no row and no column misses by more than `tolerance` times its own total plus
+/// [`MARGIN_FLOOR`] of the network's. Only this module builds one.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ReconstructedNetwork {
@@ -138,6 +148,7 @@ impl ReconstructedNetwork {
 ///
 /// # Errors
 ///
+/// [`ReconstructionError::InvalidSettings`] if `tolerance` is not above 0 and up to [`MAX_TOLERANCE`],
 /// [`ReconstructionError::Infeasible`] if an institution would have to lend to itself, and
 /// [`ReconstructionError::NotConverged`], without the matrix, if `max_iterations` were not enough to reach `tolerance`.
 pub fn reconstruct_dense(
@@ -156,33 +167,9 @@ pub fn reconstruct_dense(
         });
     }
     let problem = Problem::with_external_node(margins);
-    let size = problem.owed.len();
-    if problem.total == 0.0 {
-        return Ok(problem.network(vec![0.0; size * size], 0));
-    }
-
-    let node = problem.largest_node();
-    let (owed, lent, total) = (problem.owed[node], problem.lent[node], problem.total);
-    if owed + lent > total * (1.0 + tolerance) {
-        return Err(ReconstructionError::Infeasible {
-            node,
-            owed,
-            lent,
-            total,
-        });
-    }
-    // At the limit there is only one network, and RAS never gets there. Below it, this one misses its totals.
-    let network = problem.network(problem.only_solution(node), 0);
-    if network.report.meets(tolerance) {
-        return Ok(network);
-    }
-    problem.ras(tolerance, max_iterations)
-}
-
-impl ReconstructionReport {
-    /// False for a NaN, so a matrix that broke down never passes.
-    fn meets(&self, tolerance: f64) -> bool {
-        self.max_row_error <= tolerance && self.max_column_error <= tolerance
+    match problem.at_the_limit(tolerance)? {
+        Some(network) => Ok(network),
+        None => problem.ras(tolerance, max_iterations),
     }
 }
 
@@ -218,6 +205,28 @@ impl Problem {
                 largest
             }
         })
+    }
+
+    /// At the limit there is only one network, and no method gets there step by step. Below it, that network misses its
+    /// totals and this is `None`; above it, there is none.
+    fn at_the_limit(
+        &self,
+        tolerance: f64,
+    ) -> Result<Option<ReconstructedNetwork>, ReconstructionError> {
+        let node = self.largest_node();
+        if let Ok(network) = self.prove(self.only_solution(node), 0, tolerance) {
+            return Ok(Some(network));
+        }
+        let (owed, lent, total) = (self.owed[node], self.lent[node], self.total);
+        if owed + lent > total {
+            return Err(ReconstructionError::Infeasible {
+                node,
+                owed,
+                lent,
+                total,
+            });
+        }
+        Ok(None)
     }
 
     /// When `hub` owes and is owed the whole total, every debt has it on one side.
@@ -266,8 +275,8 @@ impl Problem {
                         .for_each(|amount| *amount *= lent / sum);
                 }
             }
-            let report = self.measure(&matrix, iterations);
-            if report.meets(tolerance) {
+            let (report, meets) = self.measure(&matrix, iterations, tolerance);
+            if meets {
                 return Ok(ReconstructedNetwork {
                     size,
                     liabilities: matrix,
@@ -280,44 +289,99 @@ impl Problem {
         }
     }
 
-    fn network(&self, liabilities: Vec<f64>, iterations: usize) -> ReconstructedNetwork {
-        ReconstructedNetwork {
-            size: self.owed.len(),
-            report: self.measure(&liabilities, iterations),
-            liabilities,
+    /// The only way out for a matrix: measured, and back only if every node meets its total.
+    fn prove(
+        &self,
+        liabilities: Vec<f64>,
+        iterations: usize,
+        tolerance: f64,
+    ) -> Result<ReconstructedNetwork, ReconstructionError> {
+        let (report, meets) = self.measure(&liabilities, iterations, tolerance);
+        if !meets {
+            return Err(ReconstructionError::NotConverged { report });
         }
+        Ok(ReconstructedNetwork {
+            size: self.owed.len(),
+            liabilities,
+            report,
+        })
     }
 
-    fn measure(&self, matrix: &[f64], iterations: usize) -> ReconstructionReport {
+    fn measure(
+        &self,
+        matrix: &[f64],
+        iterations: usize,
+        tolerance: f64,
+    ) -> (ReconstructionReport, bool) {
         let size = self.owed.len();
-        let rows: Vec<f64> = matrix
+        let sums: Vec<f64> = matrix
             .chunks_exact(size)
             .map(|row| row.iter().sum())
             .collect();
-        ReconstructionReport {
-            max_row_error: self.largest_gap(&rows, &self.owed),
-            max_column_error: self.largest_gap(&column_sums(matrix, size), &self.lent),
+        let rows = self.measure_side(&sums, &self.owed, tolerance);
+        let columns = self.measure_side(&column_sums(matrix, size), &self.lent, tolerance);
+        let report = ReconstructionReport {
+            max_row_error: rows.vs_total,
+            max_column_error: columns.vs_total,
+            max_error_vs_own_margin: worst(rows.vs_own_margin, columns.vs_own_margin),
+            institutions_below_floor: self.institutions_below_floor(),
             iterations,
             total: self.total,
             interbank_gap_ratio: self.interbank_gap_ratio,
-        }
+        };
+        (report, rows.meets && columns.meets)
     }
 
-    /// As a fraction of the total. A NaN stays: `f64::max` would drop it and report a perfect matrix.
-    fn largest_gap(&self, sums: &[f64], totals: &[f64]) -> f64 {
-        if self.total == 0.0 {
-            return 0.0;
+    fn measure_side(&self, sums: &[f64], totals: &[f64], tolerance: f64) -> SideError {
+        let mut side = SideError {
+            vs_total: 0.0,
+            vs_own_margin: 0.0,
+            meets: true,
+        };
+        for (sum, own) in sums.iter().zip(totals) {
+            let error = (sum - own).abs();
+            // False for a NaN, so a matrix that broke down never passes.
+            side.meets &= error <= tolerance * own + self.floor();
+            if self.total > 0.0 {
+                side.vs_total = worst(side.vs_total, error / self.total);
+            }
+            if self.is_active(*own) {
+                side.vs_own_margin = worst(side.vs_own_margin, error / own);
+            }
         }
-        sums.iter()
-            .zip(totals)
-            .fold(0.0, |largest: f64, (sum, total)| {
-                let gap = (sum - total).abs() / self.total;
-                if gap.is_nan() || gap > largest {
-                    gap
-                } else {
-                    largest
-                }
-            })
+        side
+    }
+
+    fn floor(&self) -> f64 {
+        MARGIN_FLOOR * self.total
+    }
+
+    /// Whether an amount is more than rounding.
+    fn is_active(&self, amount: f64) -> bool {
+        amount > 0.0 && amount >= self.floor()
+    }
+
+    fn institutions_below_floor(&self) -> usize {
+        let below = |amount: f64| amount > 0.0 && !self.is_active(amount);
+        let external = self.owed.len() - 1;
+        (0..external)
+            .filter(|i| below(self.owed[*i]) || below(self.lent[*i]))
+            .count()
+    }
+}
+
+struct SideError {
+    vs_total: f64,
+    vs_own_margin: f64,
+    meets: bool,
+}
+
+/// The larger of two errors. A NaN stays: `f64::max` would drop it and report a perfect matrix.
+fn worst(largest: f64, error: f64) -> f64 {
+    if error.is_nan() || error > largest {
+        error
+    } else {
+        largest
     }
 }
 
