@@ -135,8 +135,15 @@ fn plan_002_sc_001_every_month_of_the_panel_has_its_sparse_networks() {
 #[test]
 #[ignore = "needs FINNET_PANEL_DIR, a local folder with one snapshot per month"]
 fn plan_002_sc_003_a_thousand_networks_of_the_largest_month_take_seconds() {
+    let active = |margins: &Margins| {
+        let banks = margins.owed().iter().zip(margins.lent());
+        banks.filter(|(owed, lent)| **owed + **lent > 0.0).count()
+    };
     let panel = panel();
-    let (month, margins) = &panel[0];
+    let (month, margins) = panel
+        .iter()
+        .max_by_key(|(_, margins)| active(margins))
+        .unwrap();
     let sampler = NetworkSampler::new(margins, sparse(0.04, 1_000)).unwrap();
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build();
     let start = Instant::now();
@@ -144,7 +151,10 @@ fn plan_002_sc_003_a_thousand_networks_of_the_largest_month_take_seconds() {
         .unwrap()
         .install(|| sampler.run(|_, network| network.shape.links));
     let seconds = start.elapsed().as_secs_f64();
-    println!("{month}: 1,000 networks in {seconds:.2} s on one thread");
+    println!(
+        "{month}, {} banks: 1,000 networks in {seconds:.2} s on one thread",
+        active(margins)
+    );
     assert!(results.iter().all(Result::is_ok));
     assert!(seconds < 10.0, "{seconds} s");
 }

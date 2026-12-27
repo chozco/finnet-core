@@ -295,6 +295,13 @@ fn ac_004_an_amount_that_is_not_a_number_is_rejected() {
         assert_eq!(field, "institutions[B1].equity");
 
         let mut snapshot = InstitutionMarginSnapshot::from_json(EXAMPLE).unwrap();
+        snapshot.institutions[1].private_credit = value;
+        let SnapshotError::SchemaInvalid { field, .. } = snapshot.validate().unwrap_err() else {
+            panic!("expected SchemaInvalid")
+        };
+        assert_eq!(field, "institutions[B2].private_credit");
+
+        let mut snapshot = InstitutionMarginSnapshot::from_json(EXAMPLE).unwrap();
         snapshot.identity_tolerance = value;
         let SnapshotError::SchemaInvalid { field, .. } = snapshot.validate().unwrap_err() else {
             panic!("expected SchemaInvalid")
