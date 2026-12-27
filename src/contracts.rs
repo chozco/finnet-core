@@ -15,9 +15,15 @@ pub enum SnapshotError {
         difference: f64,
     },
     #[error(
-        "{institution_id}: its liquid assets and securities exceed its external assets by {excess}"
+        "{institution_id}: its liquid assets, securities and credit exceed its external assets by {excess}"
     )]
     HoldingsExceedAssets { institution_id: String, excess: f64 },
+    #[error("{institution_id}: {field} does not fit with the total that contains it, by {excess}")]
+    PartExceedsTotal {
+        institution_id: String,
+        field: String,
+        excess: f64,
+    },
     #[error("{institution_id} appears more than once")]
     DuplicateInstitution { institution_id: String },
 }
@@ -28,6 +34,7 @@ impl SnapshotError {
             Self::SchemaInvalid { .. } => "SCHEMA_INVALID",
             Self::IdentityMismatch { .. } => "IDENTITY_MISMATCH",
             Self::HoldingsExceedAssets { .. } => "HOLDINGS_EXCEED_ASSETS",
+            Self::PartExceedsTotal { .. } => "PART_EXCEEDS_TOTAL",
             Self::DuplicateInstitution { .. } => "DUPLICATE_INSTITUTION",
         }
     }
@@ -40,7 +47,7 @@ impl SnapshotError {
     }
 }
 
-/// The balance sheets of every institution of a system on one date. Contract 1.0.
+/// The balance sheets of every institution of a system on one date. Contract 1.1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstitutionMarginSnapshot {
@@ -74,7 +81,7 @@ pub struct SnapshotSource {
 pub struct InstitutionBalance {
     pub institution_id: String,
     pub institution_group: String,
-    /// Everything that is not an interbank loan. It includes the three holdings below.
+    /// Everything that is not an interbank loan. It includes the holdings and the credit below.
     pub external_assets: f64,
     pub interbank_assets_total: f64,
     pub external_deposits: f64,
@@ -82,9 +89,24 @@ pub struct InstitutionBalance {
     pub interbank_liabilities_total: f64,
     /// The only amount that may be negative.
     pub equity: f64,
+    /// Cash and accounts at the central bank, in every currency.
     pub liquid_assets: f64,
     pub sovereign_securities: f64,
     pub central_bank_securities: f64,
+    pub private_credit: f64,
+    pub public_sector_loans: f64,
+    /// Part of `liquid_assets`, in every currency.
+    pub central_bank_reserves: f64,
+    /// Part of `liquid_assets`.
+    pub foreign_currency_liquid_assets: f64,
+    /// Part of `central_bank_reserves` and of `foreign_currency_liquid_assets`.
+    pub foreign_currency_central_bank_reserves: f64,
+    /// Part of `external_deposits`.
+    pub foreign_currency_deposits: f64,
+    /// Part of `sovereign_securities`: the ones that are not at market value.
+    pub sovereign_securities_at_cost: f64,
+    /// What the central bank has to buy if asked. It may exceed `sovereign_securities`.
+    pub central_bank_puts: f64,
 }
 
 impl InstitutionMarginSnapshot {

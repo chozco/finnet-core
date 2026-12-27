@@ -1,10 +1,23 @@
-//! User story 1 of plan 001: a snapshot that does not add up does not get in.
+//! A snapshot that does not add up does not get in: user story 1 of plan 001, on the contract 1.1 of plan 002. The tests
+//! that come from plan 002 say so.
 
 use finnet_core::contracts::{InstitutionMarginSnapshot, SnapshotError};
 use serde_json::{json, Value};
 
-/// Copy of the logbook's `contracts/institution-margin-snapshot.example.json`, contract 1.0.
+/// Copy of the logbook's `contracts/institution-margin-snapshot.example.json`, contract 1.1.
 const EXAMPLE: &str = include_str!("fixtures/institution-margin-snapshot.example.json");
+
+/// What contract 1.1 adds to each institution.
+const NEW_AMOUNTS: [&str; 8] = [
+    "private_credit",
+    "public_sector_loans",
+    "central_bank_reserves",
+    "foreign_currency_liquid_assets",
+    "foreign_currency_central_bank_reserves",
+    "foreign_currency_deposits",
+    "sovereign_securities_at_cost",
+    "central_bank_puts",
+];
 
 fn example() -> Value {
     serde_json::from_str(EXAMPLE).unwrap()
@@ -44,6 +57,8 @@ fn ac_001_the_contract_example_is_read() {
     assert_eq!(snapshot.institutions.len(), 3);
     assert_eq!(snapshot.institutions[1].institution_id, "B2");
     assert_eq!(snapshot.institutions[1].interbank_assets_total, 20.0);
+    assert_eq!(snapshot.institutions[1].private_credit, 50.0);
+    assert_eq!(snapshot.institutions[1].central_bank_puts, 12.0);
     // Nothing is lost or renamed on the way back.
     assert_eq!(serde_json::to_value(&snapshot).unwrap(), example());
 }
@@ -134,11 +149,50 @@ fn ac_004_a_list_in_place_of_an_object_is_rejected() {
 
 #[test]
 fn ac_004_another_version_is_rejected() {
-    for version in ["2.0", "1.1", "1", ""] {
+    for version in ["2.0", "1.10", "1", ""] {
         assert_eq!(
             schema_field(&with("/schema_version", json!(version))),
             "schema_version"
         );
+    }
+}
+
+#[test]
+fn plan_002_ac_001_version_1_0_is_rejected_by_name() {
+    let error = read(&with("/schema_version", json!("1.0"))).unwrap_err();
+    assert_eq!(error.code(), "SCHEMA_INVALID");
+    assert_eq!(error.to_string(), "schema_version: must be 1.1, and is 1.0");
+}
+
+#[test]
+fn plan_002_ac_002_each_new_amount_is_required() {
+    for field in NEW_AMOUNTS {
+        let mut snapshot = example();
+        let bank = snapshot["institutions"][1].as_object_mut().unwrap();
+        assert!(bank.remove(field).is_some(), "{field}");
+        assert_eq!(
+            schema_field(&snapshot),
+            format!("institutions[1].{field}"),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn plan_002_ac_002_each_new_amount_cannot_be_negative() {
+    for field in NEW_AMOUNTS {
+        let snapshot = with(&format!("/institutions/1/{field}"), json!(-0.5));
+        assert_eq!(schema_field(&snapshot), format!("institutions[B2].{field}"));
+    }
+}
+
+#[test]
+fn plan_002_ac_002_each_new_amount_must_be_a_number() {
+    for field in NEW_AMOUNTS {
+        for value in [json!("5.0"), Value::Null] {
+            let snapshot = with(&format!("/institutions/1/{field}"), value);
+            assert_eq!(schema_field(&snapshot), format!("institutions[1].{field}"));
+        }
     }
 }
 
@@ -297,9 +351,9 @@ fn ac_002_a_larger_gap_is_rejected() {
 
 #[test]
 fn ac_003_holdings_above_external_assets_are_rejected() {
-    // B2 holds 20 + 10 + 5 of its 100: 65 more is exactly all of it.
-    assert!(read(&with("/institutions/1/liquid_assets", json!(85.0))).is_ok());
-    let error = read(&with("/institutions/1/liquid_assets", json!(85.5))).unwrap_err();
+    // B2 holds 20 + 10 + 5 and lent 50 + 0, of its 100: 15 more is exactly all of it.
+    assert!(read(&with("/institutions/1/liquid_assets", json!(35.0))).is_ok());
+    let error = read(&with("/institutions/1/liquid_assets", json!(35.5))).unwrap_err();
     assert_eq!(error.code(), "HOLDINGS_EXCEED_ASSETS");
     assert_eq!(
         error,
@@ -308,6 +362,121 @@ fn ac_003_holdings_above_external_assets_are_rejected() {
             excess: 0.5
         }
     );
+}
+
+#[test]
+fn plan_002_ac_003_the_two_kinds_of_credit_are_part_of_the_assets() {
+    for (field, limit) in [("private_credit", 65.0), ("public_sector_loans", 15.0)] {
+        let pointer = format!("/institutions/1/{field}");
+        assert!(read(&with(&pointer, json!(limit))).is_ok(), "{field}");
+        let error = read(&with(&pointer, json!(limit + 0.5))).unwrap_err();
+        assert_eq!(
+            error,
+            SnapshotError::HoldingsExceedAssets {
+                institution_id: "B2".into(),
+                excess: 0.5
+            },
+            "{field}"
+        );
+    }
+}
+
+/// B2 with these amounts in place of its own.
+fn b2(amounts: &[(&str, f64)]) -> Result<InstitutionMarginSnapshot, SnapshotError> {
+    let mut snapshot = example();
+    for (field, amount) in amounts {
+        snapshot["institutions"][1][field] = json!(amount);
+    }
+    read(&snapshot)
+}
+
+#[test]
+fn plan_002_ac_003_each_part_fits_in_its_total() {
+    // B2 has deposits of 98, sovereign securities of 10, reserves of 10 with 4 in dollars, dollar cash of 6 and liquid
+    // assets of 20: 6 of reserves in pesos and 6 in dollars leave 8.
+    for (part, limit, blamed) in [
+        (
+            "foreign_currency_deposits",
+            98.0,
+            "foreign_currency_deposits",
+        ),
+        (
+            "sovereign_securities_at_cost",
+            10.0,
+            "sovereign_securities_at_cost",
+        ),
+        (
+            "foreign_currency_central_bank_reserves",
+            6.0,
+            "foreign_currency_central_bank_reserves",
+        ),
+        ("central_bank_reserves", 18.0, "liquid_assets"),
+        ("foreign_currency_liquid_assets", 14.0, "liquid_assets"),
+    ] {
+        assert!(b2(&[(part, limit)]).is_ok(), "{part}");
+        let error = b2(&[(part, limit + 0.25)]).unwrap_err();
+        assert_eq!(error.code(), "PART_EXCEEDS_TOTAL");
+        assert_eq!(
+            error,
+            SnapshotError::PartExceedsTotal {
+                institution_id: "B2".into(),
+                field: blamed.into(),
+                excess: 0.25
+            },
+            "{part}"
+        );
+        let message = error.to_string();
+        for part in ["B2", blamed, "0.25"] {
+            assert!(message.contains(part), "{message}");
+        }
+    }
+}
+
+#[test]
+fn plan_002_ac_003_dollar_reserves_fit_in_all_the_reserves_too() {
+    let reserves = |total: f64| b2(&[("central_bank_reserves", total)]);
+    assert!(reserves(4.0).is_ok());
+    assert_eq!(
+        reserves(3.5).unwrap_err(),
+        SnapshotError::PartExceedsTotal {
+            institution_id: "B2".into(),
+            field: "foreign_currency_central_bank_reserves".into(),
+            excess: 0.5
+        }
+    );
+}
+
+#[test]
+fn plan_002_ac_003_dollar_reserves_are_not_counted_twice() {
+    // 10 of reserves and 6 of dollar cash are more than 12, and 4 of them are the same dollars.
+    assert!(b2(&[("liquid_assets", 12.0)]).is_ok());
+    let error = b2(&[("liquid_assets", 11.5)]).unwrap_err();
+    assert!(
+        matches!(&error, SnapshotError::PartExceedsTotal { field, excess, .. }
+            if field == "liquid_assets" && *excess == 0.5),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn plan_002_ac_003_the_limit_of_a_part_holds_for_decimals_too() {
+    // (0.2 - 0.1) + 0.2 is more than 0.3 in binary.
+    assert!((0.2 - 0.1) + 0.2 > 0.3);
+    let amounts = [
+        ("liquid_assets", 0.3),
+        ("central_bank_reserves", 0.2),
+        ("foreign_currency_central_bank_reserves", 0.1),
+        ("foreign_currency_liquid_assets", 0.2),
+    ];
+    assert!(b2(&amounts).is_ok());
+    let mut above = amounts;
+    above[3].1 = 0.2001;
+    assert_eq!(b2(&above).unwrap_err().code(), "PART_EXCEEDS_TOTAL");
+}
+
+#[test]
+fn plan_002_ac_004_puts_may_exceed_the_securities() {
+    assert!(b2(&[("central_bank_puts", 10_000.0)]).is_ok());
 }
 
 #[test]
@@ -324,7 +493,7 @@ fn the_margins_come_from_a_snapshot_that_was_validated() {
     assert_eq!(margins.owed(), [20.0, 15.0, 0.0]);
     assert_eq!(margins.lent(), [0.0, 20.0, 15.0]);
 
-    snapshot.institutions[0].external_deposits = 0.0;
+    snapshot.institutions[0].other_liabilities = 1.0;
     assert_eq!(snapshot.margins().unwrap_err().code(), "IDENTITY_MISMATCH");
 }
 
@@ -336,6 +505,7 @@ fn margins_too_large_to_be_added_are_rejected() {
         institution.interbank_liabilities_total = 1.7e308;
         institution.interbank_assets_total = 0.0;
         institution.external_deposits = 0.0;
+        institution.foreign_currency_deposits = 0.0;
         institution.equity = 0.0;
     }
     assert!(snapshot.validate().is_ok());
@@ -375,8 +545,10 @@ fn ac_003_the_limit_holds_for_decimals_too() {
     // 0.1 + 0.2 is more than 0.3 in binary.
     let mut snapshot = with("/institutions/1/external_assets", json!(0.3));
     let bank = &mut snapshot["institutions"][1];
+    for field in NEW_AMOUNTS.iter().chain(&["central_bank_securities"]) {
+        bank[field] = json!(0.0);
+    }
     (bank["liquid_assets"], bank["sovereign_securities"]) = (json!(0.1), json!(0.2));
-    bank["central_bank_securities"] = json!(0.0);
     bank["equity"] = json!(0.3 + 20.0 - 98.0 - 15.0);
     assert!(read(&snapshot).is_ok());
     snapshot["institutions"][1]["liquid_assets"] = json!(0.1001);
