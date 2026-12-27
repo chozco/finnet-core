@@ -526,6 +526,62 @@ fn amounts_that_break_the_arithmetic_are_never_returned_as_a_network() {
     }
 }
 
+// ---- The shape of a network, plan 002. Every case is counted by hand
+
+/// Active banks, links between them, links with the external node, density and reciprocity.
+fn shape(owed: &[f64], lent: &[f64]) -> (usize, usize, usize, f64, f64) {
+    let shape = solve(owed, lent).unwrap().shape;
+    assert!(!shape.at_minimum_density);
+    (
+        shape.active_institutions,
+        shape.links,
+        shape.external_links,
+        shape.density,
+        shape.reciprocity,
+    )
+}
+
+#[test]
+fn plan_002_the_shape_of_the_three_bank_chain() {
+    let chain = shape(&[20.0, 15.0, 0.0], &[0.0, 20.0, 15.0]);
+    assert_eq!(chain, (3, 2, 0, 2.0 / 6.0, 0.0));
+}
+
+#[test]
+fn plan_002_the_shape_of_three_equal_banks() {
+    assert_eq!(shape(&[10.0; 3], &[10.0; 3]), (3, 6, 0, 1.0, 1.0));
+}
+
+#[test]
+fn plan_002_the_external_node_does_not_count_in_the_density() {
+    // Nine debts among three banks and the external node. With all of them counted, the density would be 9 / 6.
+    assert_eq!(shape(&[10.0; 3], &[9.0; 3]), (3, 6, 3, 1.0, 1.0));
+    assert_eq!(shape(&[9.0; 3], &[10.0; 3]), (3, 6, 3, 1.0, 1.0));
+    // Banks 0 and 1 owe each other, both owe bank 2 and both owe the external node.
+    let gap = shape(&[9.0, 6.0, 0.0], &[2.0, 3.0, 5.0]);
+    assert_eq!(gap, (3, 4, 2, 4.0 / 6.0, 0.5));
+}
+
+#[test]
+fn plan_002_a_bank_below_the_floor_does_not_count_in_the_density() {
+    // Bank 3 owes a tenth of the floor and is owed nothing: the other three are the network.
+    let dust = shape(&[10.0, 10.0, 10.0, 3e-12], &[10.0, 10.0, 10.0, 0.0]);
+    assert_eq!((dust.0, dust.1, dust.3), (3, 6, 1.0));
+}
+
+#[test]
+fn plan_002_ec_001_an_empty_network_has_no_density() {
+    for banks in [0, 1, 3] {
+        let empty = shape(&vec![0.0; banks], &vec![0.0; banks]);
+        assert_eq!(empty, (0, 0, 0, 0.0, 0.0));
+    }
+}
+
+#[test]
+fn plan_002_ec_004_one_active_bank_does_not_divide_by_zero() {
+    assert_eq!(shape(&[10.0, 0.0], &[0.0, 0.0]), (1, 0, 1, 0.0, 0.0));
+}
+
 // ---- SC-001: 10,000 random networks for each property
 
 mod properties {

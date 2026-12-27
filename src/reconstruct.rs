@@ -125,6 +125,25 @@ pub struct ReconstructionReport {
     pub interbank_gap_ratio: Option<f64>,
 }
 
+/// Which banks deal with which. The external node is not a bank: its links are counted apart, so the density is always a
+/// share of the pairs of banks.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct NetworkShape {
+    /// Banks that owe or are owed at least [`MARGIN_FLOOR`] of the network's total: `n`.
+    pub active_institutions: usize,
+    /// Debts between two active banks.
+    pub links: usize,
+    /// Debts between an active bank and the external node.
+    pub external_links: usize,
+    /// `links / (n (n - 1))`, from 0 to 1. It is 0 with fewer than two active banks.
+    pub density: f64,
+    /// Share of `links` that have one back. It is 0 if there are none.
+    pub reciprocity: f64,
+    /// A sparse network that asked for fewer links than its totals need. Always false in the dense one.
+    pub at_minimum_density: bool,
+}
+
 /// A network that meets its totals: no row and no column misses by more than `tolerance` times its own total plus
 /// [`MARGIN_FLOOR`] of the network's. Only this module builds one.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,6 +154,7 @@ pub struct ReconstructedNetwork {
     /// Row-major: `liabilities[i * size + j]` is what `i` owes `j`.
     pub liabilities: Vec<f64>,
     pub report: ReconstructionReport,
+    pub shape: NetworkShape,
 }
 
 impl ReconstructedNetwork {
@@ -277,11 +297,7 @@ impl Problem {
             }
             let (report, meets) = self.measure(&matrix, iterations, tolerance);
             if meets {
-                return Ok(ReconstructedNetwork {
-                    size,
-                    liabilities: matrix,
-                    report,
-                });
+                return Ok(self.network(matrix, report));
             }
             if iterations == max_iterations {
                 return Err(ReconstructionError::NotConverged { report });
@@ -300,11 +316,41 @@ impl Problem {
         if !meets {
             return Err(ReconstructionError::NotConverged { report });
         }
-        Ok(ReconstructedNetwork {
+        Ok(self.network(liabilities, report))
+    }
+
+    fn network(&self, liabilities: Vec<f64>, report: ReconstructionReport) -> ReconstructedNetwork {
+        ReconstructedNetwork {
             size: self.owed.len(),
+            shape: self.shape(&liabilities),
             liabilities,
             report,
-        })
+        }
+    }
+
+    fn shape(&self, matrix: &[f64]) -> NetworkShape {
+        let size = self.owed.len();
+        let external = size - 1;
+        let active: Vec<usize> = (0..external)
+            .filter(|i| self.is_active(self.owed[*i]) || self.is_active(self.lent[*i]))
+            .collect();
+        let owes = |debtor: usize, creditor: usize| matrix[debtor * size + creditor] > 0.0;
+        let (mut links, mut returned, mut external_links) = (0, 0, 0);
+        for &i in &active {
+            external_links += usize::from(owes(i, external)) + usize::from(owes(external, i));
+            for &j in active.iter().filter(|j| owes(i, **j)) {
+                links += 1;
+                returned += usize::from(owes(j, i));
+            }
+        }
+        NetworkShape {
+            active_institutions: active.len(),
+            links,
+            external_links,
+            density: share(links, pairs(active.len())),
+            reciprocity: share(returned, links),
+            at_minimum_density: false,
+        }
     }
 
     fn measure(
@@ -367,6 +413,19 @@ impl Problem {
         (0..external)
             .filter(|i| below(self.owed[*i]) || below(self.lent[*i]))
             .count()
+    }
+}
+
+/// How many debts are possible between `banks` banks.
+pub(crate) fn pairs(banks: usize) -> usize {
+    banks * banks.saturating_sub(1)
+}
+
+fn share(part: usize, whole: usize) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        part as f64 / whole as f64
     }
 }
 
