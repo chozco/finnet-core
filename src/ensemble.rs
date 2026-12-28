@@ -17,7 +17,8 @@ use crate::reconstruct::{
 use crate::sparse::{Draw, Links};
 
 /// How the links of a network are chosen.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "method", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum NetworkMethod {
     /// Few links: those of a first allocation that meets the totals, and then more until `target_density`, a share from 0 to
