@@ -5,6 +5,7 @@ pub mod ensemble;
 mod groups;
 #[cfg(test)]
 mod hand_solved;
+mod liquidity;
 mod newton;
 mod outcome;
 pub mod reconstruct;

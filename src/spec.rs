@@ -365,19 +365,28 @@ impl StressSpec {
                 });
             }
         }
-        if let Some(PriceImpact::PerUsdSold {
-            per_usd_sold,
-            exchange_rate,
-        }) = self.price_impact
-        {
-            let securities = snapshot.institutions.iter().map(|i| i.sovereign_securities);
-            let in_dollars = securities.sum::<f64>() * snapshot.amount_unit as f64 / exchange_rate;
-            let fall = per_usd_sold * in_dollars;
-            if fall > 1.0 + rounding(1.0) {
-                return Err(SpecError::ImpactOutOfRange { fall });
-            }
+        let fall = self.fall_if_everything_is_sold(snapshot);
+        if fall > 1.0 + rounding(1.0) {
+            return Err(SpecError::ImpactOutOfRange { fall });
         }
         Ok(())
+    }
+
+    /// How far the price falls if every bank sells all its public debt, at its value before any shock. 0 without an impact.
+    pub(crate) fn fall_if_everything_is_sold(&self, snapshot: &InstitutionMarginSnapshot) -> f64 {
+        match self.price_impact {
+            None => 0.0,
+            Some(PriceImpact::PerFractionSold(fall)) => fall,
+            Some(PriceImpact::PerUsdSold {
+                per_usd_sold,
+                exchange_rate,
+            }) => {
+                let securities = snapshot.institutions.iter().map(|i| i.sovereign_securities);
+                let in_dollars =
+                    securities.sum::<f64>() * snapshot.amount_unit as f64 / exchange_rate;
+                per_usd_sold * in_dollars
+            }
+        }
     }
 }
 

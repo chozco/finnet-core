@@ -3,8 +3,13 @@
 //! Every expected value is the fraction of that document.
 
 use crate::clearing::{Books, Limits};
+use crate::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
+use crate::ensemble::NetworkMethod;
 use crate::reconstruct::{Margins, Problem, ReconstructedNetwork};
 use crate::spec::LiabilitiesRank::{self, PariPassu, Senior};
+use crate::spec::{
+    DepositCurrency, LossSize, PriceImpact, ReserveRelease, Shock, StressSpec, Target,
+};
 
 /// Far below what the results are compared with.
 pub(crate) const LIMITS: Limits = Limits {
@@ -294,5 +299,402 @@ pub(crate) fn cases() -> Vec<Case> {
 
 pub(crate) fn case(name: &str) -> Case {
     let mut cases = cases().into_iter();
+    cases.find(|case| case.name == name).unwrap()
+}
+
+// ---- The cases of liquidity: D, and G to K
+
+const SNAPSHOT: &str = include_str!("../tests/fixtures/institution-margin-snapshot.example.json");
+
+/// A case where banks have to pay in cash, with what each one does and what the system loses.
+#[derive(Debug, Clone)]
+pub(crate) struct LiquidityCase {
+    pub(crate) name: &'static str,
+    pub(crate) institutions: Vec<InstitutionBalance>,
+    /// Debtor, creditor and amount, as in [`Case`].
+    pub(crate) debts: Vec<(usize, usize, f64)>,
+    pub(crate) shocks: Vec<Shock>,
+    pub(crate) impact: PriceImpact,
+    pub(crate) uses_puts: bool,
+    /// What each bank sells, gives to the central bank and pays of the cut.
+    pub(crate) sold: Vec<f64>,
+    pub(crate) put: Vec<f64>,
+    pub(crate) of_the_cut: Vec<f64>,
+    pub(crate) fall: f64,
+    pub(crate) initial_loss: f64,
+    pub(crate) sales_loss: f64,
+    pub(crate) sales_loss_at_book: f64,
+    pub(crate) network_loss: f64,
+    pub(crate) short: usize,
+    pub(crate) defaults: usize,
+    pub(crate) cut_unpaid: f64,
+}
+
+impl LiquidityCase {
+    pub(crate) fn network(&self) -> ReconstructedNetwork {
+        network(self.institutions.len(), &self.debts)
+    }
+
+    pub(crate) fn snapshot(&self) -> InstitutionMarginSnapshot {
+        let mut snapshot = InstitutionMarginSnapshot::from_json(SNAPSHOT).unwrap();
+        snapshot.institutions = self.institutions.clone();
+        for (i, bank) in snapshot.institutions.iter_mut().enumerate() {
+            bank.institution_id = i.to_string();
+            let total = |of: &dyn Fn(&(usize, usize, f64)) -> bool| -> f64 {
+                let debts = self.debts.iter().filter(|debt| of(debt));
+                debts.map(|(.., amount)| amount).sum()
+            };
+            bank.interbank_liabilities_total = total(&|debt| debt.0 == i);
+            bank.interbank_assets_total = total(&|debt| debt.1 == i);
+            bank.equity = bank.external_assets + bank.interbank_assets_total
+                - bank.external_deposits
+                - bank.other_liabilities
+                - bank.interbank_liabilities_total;
+        }
+        snapshot.validate().unwrap();
+        snapshot
+    }
+
+    pub(crate) fn spec(&self) -> StressSpec {
+        StressSpec {
+            schema_version: "1.1".into(),
+            snapshot_date: self.snapshot().period_date,
+            seed: 42,
+            ensemble_size: 1,
+            network: NetworkMethod::Dense,
+            other_liabilities_rank: PariPassu,
+            shocks: self.shocks.clone(),
+            price_impact: Some(self.impact),
+            exercise_central_bank_puts: Some(self.uses_puts),
+            tolerance: LIMITS.tolerance,
+            max_iterations: LIMITS.max_iterations,
+        }
+    }
+}
+
+/// What a bank has, in the order of the tables: free pesos, reserves in pesos, free dollars, reserves in dollars, the central
+/// bank's securities, public debt and other assets. And its deposits in pesos and in dollars.
+pub(crate) fn balance(assets: [f64; 7], deposits: [f64; 2]) -> InstitutionBalance {
+    let [pesos, reserves, dollars, foreign_reserves, central_bank, securities, other] = assets;
+    let example = InstitutionMarginSnapshot::from_json(SNAPSHOT).unwrap();
+    let liquid = pesos + reserves + dollars + foreign_reserves;
+    InstitutionBalance {
+        external_assets: liquid + central_bank + securities + other,
+        external_deposits: deposits[0] + deposits[1],
+        other_liabilities: 0.0,
+        liquid_assets: liquid,
+        sovereign_securities: securities,
+        central_bank_securities: central_bank,
+        private_credit: 0.0,
+        public_sector_loans: 0.0,
+        central_bank_reserves: reserves + foreign_reserves,
+        foreign_currency_liquid_assets: dollars + foreign_reserves,
+        foreign_currency_central_bank_reserves: foreign_reserves,
+        foreign_currency_deposits: deposits[1],
+        sovereign_securities_at_cost: 0.0,
+        central_bank_puts: 0.0,
+        ..example.institutions[0].clone()
+    }
+}
+
+/// Only free pesos, public debt and other assets, and deposits in pesos.
+fn simple(pesos: f64, securities: f64, other: f64, deposits: f64) -> InstitutionBalance {
+    balance(
+        [pesos, 0.0, 0.0, 0.0, 0.0, securities, other],
+        [deposits, 0.0],
+    )
+}
+
+fn withdraw(bank: usize, fraction: f64, reserve_release: ReserveRelease) -> Shock {
+    Shock::DepositWithdrawal {
+        target: Target::Institution(bank.to_string()),
+        fraction,
+        currency: DepositCurrency::All,
+        reserve_release,
+    }
+}
+
+fn cut(target: Target) -> Shock {
+    Shock::InterbankFundingCut {
+        target,
+        fraction: 1.0,
+    }
+}
+
+fn lose(bank: usize, amount: f64) -> Shock {
+    Shock::ExternalAssetLoss {
+        target: Target::Institution(bank.to_string()),
+        size: LossSize::Amount(amount),
+    }
+}
+
+fn quarter_haircut() -> Shock {
+    Shock::SecurityHaircut {
+        fraction: 0.25,
+        include_public_sector_loans: false,
+    }
+}
+
+/// Nothing happens in it. The impact is 1/2, as in almost every case.
+pub(crate) fn quiet(name: &'static str, institutions: Vec<InstitutionBalance>) -> LiquidityCase {
+    let banks = institutions.len();
+    LiquidityCase {
+        name,
+        institutions,
+        debts: vec![],
+        shocks: vec![],
+        impact: PriceImpact::PerFractionSold(0.5),
+        uses_puts: true,
+        sold: vec![0.0; banks],
+        put: vec![0.0; banks],
+        of_the_cut: vec![0.0; banks],
+        fall: 0.0,
+        initial_loss: 0.0,
+        sales_loss: 0.0,
+        sales_loss_at_book: 0.0,
+        network_loss: 0.0,
+        short: 0,
+        defaults: 0,
+        cut_unpaid: 0.0,
+    }
+}
+
+/// One bank sells 20 of the 100 that there are, and the price falls a tenth.
+fn a_fifth_sold(
+    name: &'static str,
+    institutions: Vec<InstitutionBalance>,
+    seller: usize,
+) -> LiquidityCase {
+    let mut case = quiet(name, institutions);
+    case.sold[seller] = 20.0;
+    case.fall = 0.1;
+    case
+}
+
+pub(crate) fn liquidity_cases() -> Vec<LiquidityCase> {
+    use ReserveRelease::{Full, Proportional};
+    let d = |first: f64| {
+        vec![
+            simple(first, 40.0, 60.0 - first, 80.0),
+            simple(30.0, 40.0, 30.0, 80.0),
+            simple(10.0, 20.0, 70.0, 90.0),
+        ]
+    };
+    let leaves = |bank, fraction| withdraw(bank, fraction, Proportional);
+    let everybody = || vec![leaves(0, 0.25), leaves(1, 0.25), leaves(2, 1.0 / 9.0)];
+    let n = || simple(0.0, 60.0, 0.0, 40.0);
+    let m = || balance([1.0, 30.0, 20.0, 10.0, 2.0, 40.0, 47.0], [100.0, 30.0]);
+    let with_puts = |bank: InstitutionBalance, puts: f64, at_cost: f64| InstitutionBalance {
+        central_bank_puts: puts,
+        sovereign_securities_at_cost: at_cost,
+        ..bank
+    };
+    let t_and_a = || vec![simple(10.0, 0.0, 30.0, 25.0), simple(0.0, 0.0, 20.0, 20.0)];
+    let m_and_y = || vec![simple(0.0, 100.0, 50.0, 100.0), simple(0.0, 0.0, 50.0, 0.0)];
+    vec![
+        LiquidityCase {
+            shocks: everybody(),
+            sales_loss: 0.2,
+            sales_loss_at_book: 0.2,
+            ..a_fifth_sold("D1", d(2.0), 0)
+        },
+        LiquidityCase {
+            shocks: [vec![quarter_haircut()], everybody()].concat(),
+            initial_loss: 0.5,
+            sales_loss: 0.15,
+            sales_loss_at_book: 0.15,
+            ..a_fifth_sold("D2", d(6.5), 0)
+        },
+        LiquidityCase {
+            shocks: vec![leaves(0, 0.625)],
+            sold: vec![40.0, 0.0, 0.0],
+            fall: 0.2,
+            sales_loss: 0.4,
+            sales_loss_at_book: 0.4,
+            short: 1,
+            ..quiet("D3", d(2.0))
+        },
+        LiquidityCase {
+            shocks: vec![leaves(0, 0.3)],
+            sales_loss: 0.25,
+            sales_loss_at_book: 0.25,
+            ..a_fifth_sold("G1", vec![m(), n()], 0)
+        },
+        LiquidityCase {
+            shocks: vec![withdraw(0, 0.3, Full)],
+            ..quiet("G2", vec![m(), n()])
+        },
+        LiquidityCase {
+            shocks: vec![leaves(0, 0.3)],
+            sold: vec![40.0, 0.0],
+            fall: 0.2,
+            sales_loss: 0.5,
+            sales_loss_at_book: 0.5,
+            short: 1,
+            ..quiet(
+                "G3",
+                vec![
+                    balance([1.0, 30.0, 7.0, 10.0, 2.0, 40.0, 130.0], [100.0, 100.0]),
+                    n(),
+                ],
+            )
+        },
+        LiquidityCase {
+            shocks: vec![leaves(0, 0.3)],
+            put: vec![10.0, 0.0],
+            sales_loss: 9.0 / 40.0,
+            sales_loss_at_book: 1.0 / 20.0,
+            ..a_fifth_sold(
+                "H1",
+                vec![
+                    with_puts(simple(2.0, 40.0, 78.0, 100.0), 10.0, 16.0),
+                    with_puts(n(), 0.0, 60.0),
+                ],
+                0,
+            )
+        },
+        LiquidityCase {
+            shocks: vec![quarter_haircut(), leaves(0, 0.3)],
+            put: vec![10.0, 0.0],
+            initial_loss: 5.0 / 8.0,
+            sales_loss: 27.0 / 160.0,
+            sales_loss_at_book: 27.0 / 160.0,
+            ..a_fifth_sold(
+                "H2",
+                vec![
+                    with_puts(
+                        balance([7.5, 0.0, 1.5, 0.0, 0.0, 40.0, 71.0], [50.0, 50.0]),
+                        30.0,
+                        0.0,
+                    ),
+                    n(),
+                ],
+                0,
+            )
+        },
+        LiquidityCase {
+            debts: vec![(0, 1, 10.0)],
+            shocks: vec![
+                cut(Target::Institution("0".into())),
+                leaves(1, 0.2),
+                leaves(2, 0.2),
+            ],
+            put: vec![0.0, 10.0, 0.0],
+            of_the_cut: vec![10.0, 0.0, 0.0],
+            sales_loss: 0.15,
+            sales_loss_at_book: 0.15,
+            ..a_fifth_sold(
+                "H3",
+                vec![
+                    simple(10.0, 0.0, 20.0, 0.0),
+                    with_puts(simple(0.0, 40.0, 20.0, 50.0), 10.0, 0.0),
+                    simple(2.0, 60.0, 58.0, 100.0),
+                ],
+                2,
+            )
+        },
+        // T, U, A and C.
+        LiquidityCase {
+            debts: vec![(0, 2, 10.0), (1, 2, 10.0), (2, 3, 33.0)],
+            shocks: vec![cut(Target::All), lose(1, 5.0)],
+            of_the_cut: vec![10.0, 5.0, 33.0, 0.0],
+            initial_loss: 1.0 / 11.0,
+            sales_loss: 2.0 / 11.0,
+            sales_loss_at_book: 2.0 / 11.0,
+            network_loss: 1.0 / 11.0,
+            short: 1,
+            cut_unpaid: 5.0 / 53.0,
+            ..a_fifth_sold(
+                "I1",
+                vec![
+                    simple(10.0, 0.0, 15.0, 5.0),
+                    simple(5.0, 0.0, 25.0, 15.0),
+                    simple(0.0, 40.0, 23.0, 30.0),
+                    simple(0.0, 60.0, 7.0, 80.0),
+                ],
+                2,
+            )
+        },
+        LiquidityCase {
+            debts: vec![(0, 1, 10.0), (1, 2, 10.0), (2, 0, 10.0)],
+            shocks: vec![cut(Target::All)],
+            of_the_cut: vec![10.0; 3],
+            ..quiet("I2", vec![simple(0.0, 0.0, 30.0, 20.0); 3])
+        },
+        LiquidityCase {
+            debts: vec![(0, 1, 5.0)],
+            shocks: vec![cut(Target::All), leaves(0, 0.2)],
+            of_the_cut: vec![2.0, 0.0],
+            short: 1,
+            cut_unpaid: 0.6,
+            ..quiet(
+                "I3",
+                vec![
+                    balance([12.0, 0.0, 5.0, 0.0, 0.0, 0.0, 48.0], [50.0, 0.0]),
+                    simple(0.0, 0.0, 15.0, 10.0),
+                ],
+            )
+        },
+        LiquidityCase {
+            debts: vec![(0, 1, 10.0)],
+            shocks: vec![lose(0, 5.0)],
+            initial_loss: 1.0 / 3.0,
+            network_loss: 2.0 / 3.0,
+            ..quiet("I4 without the cut", t_and_a())
+        },
+        LiquidityCase {
+            debts: vec![(0, 1, 10.0)],
+            shocks: vec![lose(0, 5.0), cut(Target::All)],
+            of_the_cut: vec![10.0, 0.0],
+            initial_loss: 1.0 / 3.0,
+            ..quiet("I4 with the cut", t_and_a())
+        },
+        LiquidityCase {
+            shocks: vec![leaves(0, 0.21)],
+            impact: PriceImpact::PerFractionSold(1.0),
+            sold: vec![30.0, 0.0],
+            fall: 0.3,
+            sales_loss: 0.3,
+            sales_loss_at_book: 0.3,
+            ..quiet("J1", m_and_y())
+        },
+        LiquidityCase {
+            shocks: vec![leaves(0, 0.26)],
+            impact: PriceImpact::PerFractionSold(1.0),
+            sold: vec![100.0, 0.0],
+            fall: 1.0,
+            sales_loss: 0.5,
+            sales_loss_at_book: 0.5,
+            short: 1,
+            defaults: 1,
+            ..quiet("J2", m_and_y())
+        },
+        // M, T and N. T owes to M and nothing happens to it.
+        LiquidityCase {
+            debts: vec![(1, 0, 56.0)],
+            shocks: vec![lose(0, 55.0), leaves(0, 0.3)],
+            sold: vec![10.0, 0.0, 0.0],
+            fall: 0.1,
+            initial_loss: 11.0 / 24.0,
+            sales_loss: 17.0 / 480.0,
+            sales_loss_at_book: 67.0 / 2400.0,
+            ..quiet(
+                "K1",
+                vec![
+                    with_puts(
+                        balance([8.0, 8.0, 2.0, 2.0, 10.0, 30.0, 40.0], [81.0, 0.0]),
+                        0.0,
+                        12.0,
+                    ),
+                    simple(0.0, 0.0, 96.0, 0.0),
+                    simple(0.0, 20.0, 5.0, 20.0),
+                ],
+            )
+        },
+    ]
+}
+
+pub(crate) fn liquidity_case(name: &str) -> LiquidityCase {
+    let mut cases = liquidity_cases().into_iter();
     cases.find(|case| case.name == name).unwrap()
 }

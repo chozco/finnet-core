@@ -1,6 +1,4 @@
-//! A run of the stress test: the shocks, the two channels on every network of the set, and the summary.
-//!
-//! Withdrawals and funding cuts are not supported yet. No other shock makes a bank sell, so nothing is sold here.
+//! A run of the stress test: the shocks, the sales and the two channels on every network of the set, and the summary.
 
 use std::fmt;
 
@@ -16,16 +14,16 @@ use crate::ensemble::{
 use crate::groups::{join_small, Group};
 use crate::outcome::{Banks, NetworkOutcome};
 use crate::reconstruct::ReconstructionError;
-use crate::shocks::losses;
-use crate::spec::{Shock, SpecError, StressSpec};
+use crate::spec::{SpecError, StressSpec};
 
 const FEW_NETWORKS: usize = 1_000;
 const WIDE_GAP: f64 = 0.25;
 
-/// One of the calculations that follow the shock.
+/// One of the calculations that follow the shock, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Channel {
+    Liquidity,
     Payments,
     DebtRank,
 }
@@ -33,6 +31,7 @@ pub enum Channel {
 impl fmt::Display for Channel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Liquidity => "the liquidity",
             Self::Payments => "the payments",
             Self::DebtRank => "DebtRank",
         })
@@ -79,8 +78,6 @@ pub enum StressError {
     Snapshot(#[from] SnapshotError),
     #[error(transparent)]
     Spec(#[from] SpecError),
-    #[error("{shock} is not supported yet")]
-    NotSupportedYet { shock: &'static str },
     #[error(transparent)]
     Reconstruction(#[from] ReconstructionError),
     #[error("no network gave a result. The first error was in network {replica}: {source}")]
@@ -103,8 +100,7 @@ pub struct StressRun {
 impl StressRun {
     /// # Errors
     ///
-    /// The first thing that is wrong with the balance sheets or with the run, and [`StressError::NotSupportedYet`] if a shock
-    /// takes out cash.
+    /// The first thing that is wrong with the balance sheets or with the run.
     pub fn new(
         snapshot: &InstitutionMarginSnapshot,
         spec: &StressSpec,
@@ -120,16 +116,6 @@ impl StressRun {
         }
         spec.validate()?;
         spec.validate_against(snapshot)?;
-        let takes_cash = |shock: &&Shock| {
-            matches!(
-                shock,
-                Shock::DepositWithdrawal { .. } | Shock::InterbankFundingCut { .. }
-            )
-        };
-        if let Some(shock) = spec.shocks.iter().find(takes_cash) {
-            let shock = shock.name();
-            return Err(StressError::NotSupportedYet { shock });
-        }
         let settings = NetworkSettings {
             seed: spec.seed,
             ensemble_size: spec.ensemble_size,
@@ -137,13 +123,12 @@ impl StressRun {
             tolerance: spec.tolerance,
             max_iterations: spec.max_iterations,
         };
-        let losses = losses(snapshot, &spec.shocks);
         let sum = |amounts: &[f64]| amounts.iter().sum::<f64>();
         let (borrowed, lent) = (sum(margins.owed()), sum(margins.lent()));
         let institutions = snapshot.institutions.iter();
         Ok(Self {
             sampler: NetworkSampler::new(&margins, settings)?,
-            banks: Banks::new(snapshot, &losses, spec.other_liabilities_rank),
+            banks: Banks::new(snapshot, spec),
             groups: join_small(
                 institutions.map(|i| (i.institution_group.as_str(), i.equity > 0.0)),
             ),
@@ -156,7 +141,7 @@ impl StressRun {
         })
     }
 
-    /// Draws the networks, runs both channels on each one and summarizes. The same bits with any number of threads.
+    /// Draws the networks, runs the three calculations on each one and summarizes. The same bits with any number of threads.
     ///
     /// # Errors
     ///
@@ -215,17 +200,21 @@ impl StressRun {
             insolvent_before_shock: everyone.iter().filter(had_no_equity).count(),
             initial_loss_ratio: self.initial_loss_ratio(&everyone),
         };
-        let count = |outcome: &NetworkOutcome| -> usize {
-            outcome
-                .defaults
-                .iter()
-                .filter(|defaults| **defaults)
-                .count()
+        let liquidity = LiquiditySummary {
+            fire_sale_loss_ratio: self.loss_band(&outcomes, &everyone, |o| &o.sales_loss),
+            fire_sale_loss_ratio_at_book: self
+                .loss_band(&outcomes, &everyone, |o| &o.sales_loss_at_book),
+            fraction_sold: band(&outcomes, |outcome| outcome.fraction_sold),
+            price_change: band(&outcomes, |outcome| outcome.price_change),
+            puts_exercised_ratio: band(&outcomes, |outcome| outcome.puts_exercised_ratio),
+            institutions_short_of_cash: band(&outcomes, |outcome| count(&outcome.short_of_cash)),
+            funding_cut_unpaid_ratio: band(&outcomes, |outcome| outcome.funding_cut_unpaid_ratio),
         };
-        let any = outcomes.iter().filter(|outcome| count(outcome) > 0).count();
+        let any = |outcome: &&NetworkOutcome| outcome.defaults.contains(&true);
+        let any = outcomes.iter().filter(any).count();
         let contagion = ContagionSummary {
-            debtrank_ratio: self.network_loss_band(&outcomes, &everyone),
-            defaults: band(&outcomes, |outcome| count(outcome) as f64),
+            debtrank_ratio: self.loss_band(&outcomes, &everyone, |o| &o.network_loss),
+            defaults: band(&outcomes, |outcome| count(&outcome.defaults)),
             any_default_share: any as f64 / outcomes.len() as f64,
             unpaid_interbank_ratio: band(&outcomes, |outcome| outcome.unpaid_interbank_ratio),
         };
@@ -239,7 +228,7 @@ impl StressRun {
             replicas,
             network: networks.network,
             direct,
-            liquidity: LiquiditySummary::nothing_sold(),
+            liquidity,
             contagion,
             convergence,
         })
@@ -255,8 +244,8 @@ impl StressRun {
             institution_group: group.name.clone(),
             institutions: members.len(),
             initial_loss_ratio: self.initial_loss_ratio(members),
-            fire_sale_loss_ratio: NOTHING,
-            debtrank_ratio: self.network_loss_band(outcomes, members),
+            fire_sale_loss_ratio: self.loss_band(outcomes, members, |o| &o.sales_loss),
+            debtrank_ratio: self.loss_band(outcomes, members, |o| &o.network_loss),
             defaults: band(outcomes, defaults),
         }
     }
@@ -266,9 +255,15 @@ impl StressRun {
         self.over_equity(banks, loss)
     }
 
-    fn network_loss_band(&self, outcomes: &[NetworkOutcome], banks: &[usize]) -> Band {
+    /// One of the losses of some banks, on every network.
+    fn loss_band(
+        &self,
+        outcomes: &[NetworkOutcome],
+        banks: &[usize],
+        loss: impl Fn(&NetworkOutcome) -> &[f64],
+    ) -> Band {
         band(outcomes, |outcome| {
-            self.over_equity(banks, |bank| outcome.network_loss[bank])
+            self.over_equity(banks, |bank| loss(outcome)[bank])
         })
     }
 
@@ -292,6 +287,10 @@ const NOTHING: Band = Band {
     median: 0.0,
     p97_5: 0.0,
 };
+
+fn count(banks: &[bool]) -> f64 {
+    banks.iter().filter(|bank| **bank).count() as f64
+}
 
 /// There is at least one outcome and every value is finite: `summarize` stops before without them.
 fn band(outcomes: &[NetworkOutcome], value: impl Fn(&NetworkOutcome) -> f64) -> Band {
@@ -349,30 +348,24 @@ pub struct DirectSummary {
     pub initial_loss_ratio: f64,
 }
 
+/// How the banks got the cash that they had to pay, and what it cost. Without a cut of interbank funding it is the same on
+/// every network.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiquiditySummary {
+    /// What the fall of the price adds to the initial loss. Every security loses, sold or not, except the ones that the
+    /// central bank bought.
     pub fire_sale_loss_ratio: Band,
+    /// The same, if the securities at cost lose only when they are sold.
     pub fire_sale_loss_ratio_at_book: Band,
+    /// Over the public debt before any shock, and so are the puts.
     pub fraction_sold: Band,
+    /// Because of the sales, without the haircut. Zero or below.
     pub price_change: Band,
     pub puts_exercised_ratio: Band,
+    /// Banks that sold everything and did not get all the cash that they had to pay. It is not a default.
     pub institutions_short_of_cash: Band,
     pub funding_cut_unpaid_ratio: Band,
-}
-
-impl LiquiditySummary {
-    fn nothing_sold() -> Self {
-        Self {
-            fire_sale_loss_ratio: NOTHING,
-            fire_sale_loss_ratio_at_book: NOTHING,
-            fraction_sold: NOTHING,
-            price_change: NOTHING,
-            puts_exercised_ratio: NOTHING,
-            institutions_short_of_cash: NOTHING,
-            funding_cut_unpaid_ratio: NOTHING,
-        }
-    }
 }
 
 /// What the network adds. Banks that already could not pay are not counted.
@@ -406,8 +399,8 @@ pub struct GroupSummary {
 pub struct StressConvergence {
     #[serde(flatten)]
     pub networks: ConvergenceSummary,
-    /// The largest error of a bank in the payments and in DebtRank, as a share of its own amount. It is how far each one is
-    /// from its own equation, and not from the exact answer.
+    /// The largest error of a bank in the liquidity, in the payments and in DebtRank, as a share of its own amount. It is how
+    /// far each one is from its own equation, and not from the exact answer.
     pub max_residual: f64,
 }
 

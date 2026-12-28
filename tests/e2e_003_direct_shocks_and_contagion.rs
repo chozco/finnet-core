@@ -80,20 +80,12 @@ fn haircuts(with_loans: bool) -> Value {
 }
 
 #[test]
-fn ac_001_the_contracts_examples_are_read_and_one_runs() {
+fn ac_001_the_contracts_examples_are_read() {
     let snapshot = InstitutionMarginSnapshot::from_json(SNAPSHOT).unwrap();
-    let ends = SPECS.map(|text| {
+    for text in SPECS {
         let spec = StressSpec::from_json(text).unwrap();
-        let run = StressRun::new(&snapshot, &spec);
-        run.map(|_| ()).map_err(|error| error.to_string())
-    });
-    let not_yet = |shock: &str| Err(format!("{shock} is not supported yet"));
-    let expected = [
-        Ok(()),
-        not_yet("deposit_withdrawal"),
-        not_yet("interbank_funding_cut"),
-    ];
-    assert_eq!(ends, expected);
+        assert!(StressRun::new(&snapshot, &spec).is_ok());
+    }
 }
 
 #[test]

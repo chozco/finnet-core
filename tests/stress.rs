@@ -2,8 +2,11 @@
 
 #[path = "common/banks.rs"]
 mod banks;
+#[path = "common/cash.rs"]
+mod cash;
 
 use banks::{bank, chain, loss_of, read, run_of, snapshot};
+use cash::{cut, withdrawal};
 use finnet_core::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
 use finnet_core::ensemble::Band;
 use finnet_core::reconstruct::ReconstructionError;
@@ -19,6 +22,8 @@ const SNAPSHOT: &str = include_str!("fixtures/institution-margin-snapshot.exampl
 const LOSS: &str = include_str!("fixtures/stress-spec.example.json");
 const WITHDRAWAL: &str = include_str!("fixtures/stress-spec-quita-y-retiro.example.json");
 const FUNDING_CUT: &str = include_str!("fixtures/stress-spec-corte-del-call.example.json");
+/// What the engine gave for `runs_of_plan_003` before it knew about liquidity, one summary per line.
+const BEFORE_LIQUIDITY: &str = include_str!("fixtures/summaries-before-liquidity.jsonl");
 
 fn example() -> InstitutionMarginSnapshot {
     InstitutionMarginSnapshot::from_json(SNAPSHOT).unwrap()
@@ -63,15 +68,11 @@ fn everybody_loses(fraction: f64) -> Value {
 // ---- The whole set
 
 #[test]
-fn ac_001_a_withdrawal_and_a_funding_cut_are_not_supported_yet() {
-    for (text, shock) in [
-        (WITHDRAWAL, "deposit_withdrawal"),
-        (FUNDING_CUT, "interbank_funding_cut"),
-    ] {
+fn ac_001_the_two_examples_with_cash_shocks_are_run() {
+    for text in [WITHDRAWAL, FUNDING_CUT] {
         let spec = StressSpec::from_json(text).unwrap();
-        let error = StressRun::new(&example(), &spec).unwrap_err();
-        assert_eq!(error, StressError::NotSupportedYet { shock });
-        assert_eq!(error.to_string(), format!("{shock} is not supported yet"));
+        let summary = StressRun::new(&example(), &spec).unwrap().run().unwrap();
+        assert_eq!(summary.replicas.failed, 0);
     }
 }
 
@@ -417,6 +418,94 @@ fn ac_020_the_flags_have_the_names_of_the_contract() {
     assert_eq!(serde_json::to_value(all).unwrap(), names);
 }
 
+/// The four shocks of plan 003 at once, on thirty banks with something of each asset.
+fn thirty_banks_with_the_four_losses() -> (Vec<InstitutionBalance>, Value) {
+    let mut banks = thirty_banks();
+    for (index, bank) in banks.iter_mut().enumerate() {
+        let part = bank.external_assets / 8.0;
+        bank.liquid_assets = part;
+        bank.sovereign_securities = part * (index % 3) as f64;
+        bank.central_bank_securities = part;
+        bank.private_credit = part;
+        bank.public_sector_loans = part;
+    }
+    let everybody = json!({"scope": "all"});
+    let shocks = json!([
+        {"type": "external_asset_loss", "target": everybody, "fraction": 0.05},
+        {"type": "private_credit_loss", "target": everybody, "fraction": 0.5},
+        {"type": "security_haircut", "fraction": 0.25, "include_public_sector_loans": true},
+        {"type": "central_bank_haircut", "fraction": 0.5}
+    ]);
+    (banks, shocks)
+}
+
+/// Five runs without withdrawals nor cuts. The last one draws its networks.
+fn runs_of_plan_003() -> Vec<(Vec<InstitutionBalance>, Value)> {
+    let (banks, losses) = thirty_banks_with_the_four_losses();
+    let mut dense = run_of(losses.clone());
+    dense["network"] = json!({"method": "dense"});
+    dense["ensemble_size"] = json!(1);
+    let example: Value = serde_json::from_str(LOSS).unwrap();
+    let mut holders = chain();
+    holders[0].sovereign_securities = 10.0;
+    holders[2].sovereign_securities = 30.0;
+    let haircut = json!([{"type": "security_haircut", "fraction": 0.25, "include_public_sector_loans": false}]);
+    vec![
+        (example_banks(), example),
+        (chain(), run_of(json!([]))),
+        (holders, run_of(haircut)),
+        (banks.clone(), dense),
+        (banks, run_of(losses)),
+    ]
+}
+
+fn example_banks() -> Vec<InstitutionBalance> {
+    example().institutions
+}
+
+#[test]
+fn ac_023_without_cash_shocks_nothing_moves() {
+    let expected: Vec<&str> = BEFORE_LIQUIDITY.lines().collect();
+    let runs = runs_of_plan_003();
+    assert_eq!(runs.len(), expected.len());
+    for (index, ((banks, spec), expected)) in runs.into_iter().zip(expected).enumerate() {
+        let summary = run(banks, &spec).unwrap();
+        if index < 4 {
+            // Only sums, products and divisions: the same bytes on any machine.
+            assert_eq!(
+                serde_json::to_string(&summary).unwrap(),
+                expected,
+                "{index}"
+            );
+            continue;
+        }
+        // The draw uses logarithms, whose last digit changes with the platform.
+        let before: StressSummary = serde_json::from_str(expected).unwrap();
+        for (now, before) in [
+            (
+                summary.contagion.debtrank_ratio,
+                before.contagion.debtrank_ratio,
+            ),
+            (summary.contagion.defaults, before.contagion.defaults),
+            (
+                summary.contagion.unpaid_interbank_ratio,
+                before.contagion.unpaid_interbank_ratio,
+            ),
+        ] {
+            for (now, before) in [
+                (now.p02_5, before.p02_5),
+                (now.median, before.median),
+                (now.p97_5, before.p97_5),
+            ] {
+                assert!((now - before).abs() <= 1e-9, "{now} {before}");
+            }
+        }
+        assert_eq!(summary.direct, before.direct);
+        assert_eq!(summary.liquidity, before.liquidity);
+        assert_eq!(summary.flags, before.flags);
+    }
+}
+
 #[test]
 fn ec_007_the_dense_method_gives_a_point() {
     let mut spec = run_of(everybody_loses(0.05));
@@ -476,6 +565,171 @@ fn ec_002_a_system_without_equity_loses_nothing() {
         (others.debtrank_ratio, others.defaults),
         (point(0.0), point(0.0))
     );
+}
+
+// ---- The liquidity
+
+/// The thirty banks with little cash, public debt and puts, that lose half of their deposits and all their funding.
+fn thirty_banks_in_a_run() -> (Vec<InstitutionBalance>, Value) {
+    let (mut banks, _) = thirty_banks_with_the_four_losses();
+    for (index, bank) in banks.iter_mut().enumerate() {
+        bank.liquid_assets /= 4.0;
+        bank.central_bank_securities = 0.0;
+        // Not in step with who borrows.
+        bank.sovereign_securities = bank.external_assets / 8.0 * (index % 4) as f64;
+        bank.central_bank_reserves = bank.liquid_assets / 2.0;
+        bank.foreign_currency_liquid_assets = bank.liquid_assets / 4.0;
+        bank.foreign_currency_deposits = bank.external_deposits / 4.0;
+        bank.central_bank_puts = bank.sovereign_securities / 4.0;
+        bank.sovereign_securities_at_cost = bank.sovereign_securities * (index % 5) as f64 / 4.0;
+    }
+    let mut spec = run_of(json!([withdrawal(0.5), cut(1.0)]));
+    spec["exercise_central_bank_puts"] = json!(true);
+    (banks, spec)
+}
+
+fn liquidity_bands(summary: &StressSummary) -> [Band; 7] {
+    let liquidity = &summary.liquidity;
+    [
+        liquidity.fire_sale_loss_ratio,
+        liquidity.fire_sale_loss_ratio_at_book,
+        liquidity.fraction_sold,
+        liquidity.price_change,
+        liquidity.puts_exercised_ratio,
+        liquidity.institutions_short_of_cash,
+        liquidity.funding_cut_unpaid_ratio,
+    ]
+}
+
+#[test]
+fn ac_019_with_a_cut_there_are_ranges_and_without_it_points() {
+    let (banks, spec) = thirty_banks_in_a_run();
+    let summary = run(banks.clone(), &spec).unwrap();
+    for band in liquidity_bands(&summary) {
+        assert!(band.p02_5 <= band.median && band.median <= band.p97_5);
+    }
+    let liquidity = &summary.liquidity;
+    for band in [
+        liquidity.fire_sale_loss_ratio,
+        liquidity.fraction_sold,
+        liquidity.price_change,
+        liquidity.funding_cut_unpaid_ratio,
+    ] {
+        assert!(band.p02_5 < band.p97_5, "{band:?}");
+    }
+    assert!(liquidity.fraction_sold.median > 0.0 && liquidity.price_change.median < 0.0);
+    assert!(liquidity.puts_exercised_ratio.median > 0.0);
+    assert!(liquidity.institutions_short_of_cash.median > 0.0);
+    // The same without the cut.
+    let mut spec = spec;
+    spec["shocks"] = json!([withdrawal(0.5)]);
+    let summary = run(banks, &spec).unwrap();
+    for band in liquidity_bands(&summary) {
+        assert_eq!(band, point(band.median));
+    }
+    assert!(summary.liquidity.fraction_sold.median > 0.0);
+    assert_eq!(summary.liquidity.funding_cut_unpaid_ratio, point(0.0));
+}
+
+#[test]
+fn ac_020_the_loss_at_book_value_is_a_part_of_the_economic_one() {
+    let (banks, spec) = thirty_banks_in_a_run();
+    let liquidity = run(banks, &spec).unwrap().liquidity;
+    let (economic, book) = (
+        liquidity.fire_sale_loss_ratio,
+        liquidity.fire_sale_loss_ratio_at_book,
+    );
+    assert!(0.0 < book.p02_5 && book.p02_5 < economic.p02_5);
+    assert!(book.p97_5 < economic.p97_5);
+}
+
+#[test]
+fn ac_021_a_group_loses_over_its_own_equity() {
+    // Three banks sell 10 each and three others have the rest of the 100. The price falls 0.3 x 0.3.
+    let holder = |group: &str, securities: f64, other: f64, deposits: f64| {
+        let mut one = bank(group, securities + other, deposits, 0.0, 0.0);
+        one.sovereign_securities = securities;
+        one
+    };
+    let mut banks = vec![holder("Sells", 20.0, 80.0, 91.0); 3];
+    banks.extend(vec![holder("Holds", 40.0 / 3.0, 0.0, 0.0); 3]);
+    let mut leaves = withdrawal(0.1);
+    leaves["currency"] = json!("local");
+    let summary = run(banks, &run_of(json!([leaves]))).unwrap();
+    let [holds, sells] = summary.groups.as_slice() else {
+        panic!("{:?}", summary.groups)
+    };
+    assert_eq!(holds.institution_group, "Holds");
+    // 9.1 raised by selling 10 at 0.91.
+    assert_point(summary.liquidity.price_change, -0.09);
+    assert_point(holds.fire_sale_loss_ratio, 0.09);
+    assert_point(sells.fire_sale_loss_ratio, 0.09 * 20.0 / 9.0);
+    assert_point(summary.liquidity.fire_sale_loss_ratio, 9.0 / 67.0);
+}
+
+#[test]
+fn ac_022_the_bytes_do_not_depend_on_the_threads() {
+    let (banks, mut spec) = thirty_banks_in_a_run();
+    spec["ensemble_size"] = json!(64);
+    let bytes = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+        let summary = pool.build().unwrap().install(|| run(banks.clone(), &spec));
+        serde_json::to_string(&summary.unwrap()).unwrap()
+    };
+    let one = bytes(1);
+    for threads in [2, 3, 8] {
+        assert_eq!(bytes(threads), one, "{threads}");
+    }
+}
+
+#[test]
+fn ec_002_everything_leaves() {
+    let (banks, mut spec) = thirty_banks_in_a_run();
+    spec["shocks"] = json!([withdrawal(1.0), cut(1.0)]);
+    spec["price_impact"] = json!({"per_fraction_sold": 1.0});
+    let summary = run(banks, &spec).unwrap();
+    assert_eq!(summary.replicas.failed, 0);
+    let liquidity = &summary.liquidity;
+    assert!(liquidity.fraction_sold.median > 0.5, "{liquidity:?}");
+    assert!(liquidity.funding_cut_unpaid_ratio.p97_5 <= 1.0);
+    let (lost, added) = (
+        liquidity.fire_sale_loss_ratio,
+        summary.contagion.debtrank_ratio,
+    );
+    assert!(lost.p97_5 + added.p97_5 <= 1.0 + 1e-12);
+}
+
+#[test]
+fn ec_007_the_dense_method_with_a_cut() {
+    let (banks, mut spec) = thirty_banks_in_a_run();
+    spec["network"] = json!({"method": "dense"});
+    spec["ensemble_size"] = json!(1);
+    let summary = run(banks, &spec).unwrap();
+    for band in liquidity_bands(&summary) {
+        assert_eq!(band, point(band.median));
+    }
+    assert!(summary.liquidity.funding_cut_unpaid_ratio.median > 0.0);
+}
+
+#[test]
+fn ac_014_networks_whose_price_does_not_settle_are_counted() {
+    let (banks, mut spec) = thirty_banks_in_a_run();
+    spec["ensemble_size"] = json!(60);
+    let rounds = |most: usize| {
+        let mut spec = spec.clone();
+        spec["max_iterations"] = json!(most);
+        run(banks.clone(), &spec)
+    };
+    let some = (5..200).find_map(|most| rounds(most).ok().filter(|s| s.replicas.failed > 0));
+    let some = some.unwrap();
+    assert!(some.replicas.completed > 0);
+    assert_eq!(
+        some.convergence.networks.unconverged_replicas,
+        some.replicas.failed
+    );
+    assert!(some.flags.contains(&Flag::UnconvergedReplicas));
+    let error = rounds(3).unwrap_err();
+    assert!(matches!(error, StressError::NoNetwork { .. }), "{error}");
 }
 
 // ---- SC-002: random balance sheets
@@ -592,6 +846,50 @@ mod properties {
                 ..bank
             });
             prop_assert_eq!(run(scaled.collect(), &spec).unwrap(), summary);
+        }
+
+        #[test]
+        fn sc_002_a_run_on_the_banks_adds_up(
+            (banks, parts) in (market(), prop::collection::vec(prop::collection::vec(0.0..1.0, 6), 12)),
+            leaves in 0.001..=1.0, cut_off in 0.001..=1.0, impact in 0.0..=1.0, puts in any::<bool>(),
+        ) {
+            let banks: Vec<InstitutionBalance> = banks.into_iter().zip(parts).map(|(bank, part)| InstitutionBalance {
+                private_credit: 0.0,
+                // A half at most in cash and the other in public debt.
+                liquid_assets: bank.external_assets * part[0] / 2.0,
+                central_bank_reserves: bank.external_assets * part[0] / 8.0,
+                foreign_currency_liquid_assets: bank.external_assets * part[0] / 4.0,
+                foreign_currency_central_bank_reserves: bank.external_assets * part[0] / 16.0,
+                sovereign_securities: bank.external_assets * part[1] / 2.0,
+                sovereign_securities_at_cost: bank.external_assets * part[1] * part[2] / 2.0,
+                central_bank_puts: bank.external_assets * part[3] * part[4],
+                foreign_currency_deposits: bank.external_deposits * part[5],
+                ..bank
+            }).collect();
+            let mut spec = run_of(json!([withdrawal(leaves), cut(cut_off)]));
+            spec["ensemble_size"] = json!(3);
+            spec["tolerance"] = json!(1e-9);
+            spec["price_impact"] = json!({"per_fraction_sold": impact});
+            spec["exercise_central_bank_puts"] = json!(puts);
+            let summary = match run(banks, &spec) {
+                Ok(summary) => summary,
+                Err(StressError::Reconstruction(ReconstructionError::Infeasible { .. })) => return Ok(()),
+                // Two banks without cash that owe each other millions, and are short of cents: it goes around for too long. It
+                // is said, and there is no result.
+                Err(StressError::NoNetwork { source: NetworkFailure::Channel(ChannelError::NotConverged { .. }), .. }) => return Ok(()),
+                Err(error) => return Err(TestCaseError::fail(error.to_string())),
+            };
+            let liquidity = &summary.liquidity;
+            let (economic, book) = (liquidity.fire_sale_loss_ratio, liquidity.fire_sale_loss_ratio_at_book);
+            prop_assert!(book.median <= economic.median + 1e-12);
+            prop_assert!(economic.p02_5 + summary.contagion.debtrank_ratio.p02_5 <= 1.0 + 1e-12);
+            let given = liquidity.fraction_sold.p02_5 + liquidity.puts_exercised_ratio.p02_5;
+            prop_assert!(given <= 1.0 + 1e-12, "{given}");
+            for band in [economic, book, liquidity.fraction_sold, liquidity.puts_exercised_ratio, liquidity.funding_cut_unpaid_ratio] {
+                prop_assert!(0.0 <= band.p02_5 && band.p97_5 <= 1.0 + 1e-12, "{band:?}");
+            }
+            let expected: f64 = -impact * liquidity.fraction_sold.median;
+            prop_assert!(f64::abs(liquidity.price_change.median - expected) <= 1e-9, "{:?}", liquidity.price_change);
         }
     }
 }
