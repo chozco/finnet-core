@@ -5,8 +5,7 @@
 mod banks;
 
 use banks::{bank, loss_of, run_of, snapshot};
-use finnet_core::contract::EnsembleContagionSummary;
-use finnet_core::report::report;
+use finnet_core::{report, EnsembleContagionSummary};
 use serde_json::{json, Value};
 
 const SNAPSHOT: &str = include_str!("fixtures/institution-margin-snapshot.example.json");

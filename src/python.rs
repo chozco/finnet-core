@@ -8,7 +8,7 @@ use pyo3::exceptions::{PyException, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
-use crate::report::{report, ReportError};
+use crate::{report, ReportError};
 
 create_exception!(
     finnet_core,

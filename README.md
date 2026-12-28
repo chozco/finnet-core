@@ -93,8 +93,7 @@ A shock on those balance sheets, and what the networks do with it:
 ```rust
 use std::fs::read_to_string;
 
-use finnet_core::contract::{InstitutionMarginSnapshot, StressSpec};
-use finnet_core::contagion::StressRun;
+use finnet_core::{InstitutionMarginSnapshot, StressRun, StressSpec};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Three banks in a chain: the first owes 20 to the second, and the second owes 15 to the third.
@@ -114,8 +113,7 @@ What if 18 % of the deposits in pesos leave and public debt loses a quarter of i
 ```rust
 use std::fs::read_to_string;
 
-use finnet_core::contract::{InstitutionMarginSnapshot, StressSpec};
-use finnet_core::contagion::StressRun;
+use finnet_core::{InstitutionMarginSnapshot, StressRun, StressSpec};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let snapshot = InstitutionMarginSnapshot::from_json(&read_to_string("tests/fixtures/institution-margin-snapshot.example.json")?)?;

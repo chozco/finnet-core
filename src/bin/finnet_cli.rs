@@ -1,4 +1,4 @@
-//! The engine from a terminal. It only brings the documents in and takes the summary out: the rest is `finnet_core::report`.
+//! The engine from a terminal. It only brings the documents in and takes the summary out: the rest is [`report`].
 
 use std::ffi::OsString;
 use std::fmt::Display;
@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use finnet_core::report::{report, ReportError};
+use finnet_core::{report, ReportError};
 use serde_json::json;
 
 const HELP: &str = r#"Runs a stress test on the balance sheets of a system, and gives its EnsembleContagionSummary.
