@@ -41,7 +41,7 @@ impl SpecError {
         }
     }
 
-    fn schema(field: impl Into<String>, reason: impl Into<String>) -> Self {
+    pub(crate) fn schema(field: impl Into<String>, reason: impl Into<String>) -> Self {
         Self::SchemaInvalid {
             field: field.into(),
             reason: reason.into(),

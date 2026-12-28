@@ -9,6 +9,7 @@ mod liquidity;
 mod newton;
 mod outcome;
 pub mod reconstruct;
+pub mod report;
 mod shocks;
 pub mod snapshot;
 mod sparse;
