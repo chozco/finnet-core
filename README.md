@@ -6,13 +6,24 @@ Deterministic Rust engine for systemic risk analysis, partial-data interbank net
 
 ## Scope
 
-- **`reconstruct`**: The dense network that meets every institution's totals (RAS / Maximum Entropy), returned with its measured error: each institution is judged by its own totals. A network that cannot exist, or that did not reach its totals, is an error that says why. The difference between what was borrowed and lent goes to an explicit external node.
-- **`ensemble`**: Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same machine.
-- **`stress`**: A run on every network of the ensemble. Each bank gets one loss from the shocks. If deposits leave or interbank funding is cut, the banks without enough cash sell public debt, its price falls and everybody who holds it loses. On what is left, Eisenberg-Noe (2001) clearing, with deposits first, says who stops paying; DebtRank as of Bardoscia et al. (2015) says how much equity the network destroys on top. What was already broken before the shock is taken out. The result is a range over the networks, for the system and for groups of at least three banks with equity.
-- **`spec`**: `StressSpec` 1.1, what defines a run, read from JSON and validated. Its six shocks are losses on external assets, private credit, public debt and central bank debt, deposit withdrawals, and cuts of interbank funding.
-- **`contracts`** and **`snapshot`**: `InstitutionMarginSnapshot` 1.1, the balance sheets of a system on one date, read from JSON and validated.
+The crate has three modules, and each one uses only the ones before it. The names of every day are also at its root.
 
-- **`report`**: From the two documents to the whole `EnsembleContagionSummary` 1.1, with the exact run, the SHA-256 of the balance sheets and the version of the engine. The command line and Python only call this.
+**`contract`**, what goes in and what comes out:
+
+- `InstitutionMarginSnapshot` 1.1, the balance sheets of a system on one date, read from JSON and validated.
+- `StressSpec` 1.1, what defines a run, read from JSON and validated. Its six shocks are losses on external assets, private credit, public debt and central bank debt, deposit withdrawals, and cuts of interbank funding.
+- `EnsembleContagionSummary` 1.1, the result.
+
+**`reconstruction`**, who may owe whom:
+
+- The dense network that meets every institution's totals (RAS / Maximum Entropy), returned with its measured error: each institution is judged by its own totals. A network that cannot exist, or that did not reach its totals, is an error that says why. The difference between what was borrowed and lent goes to an explicit external node.
+- Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same machine.
+
+**`contagion`**, what a shock does:
+
+- A run on every network of the ensemble. Each bank gets one loss from the shocks. If deposits leave or interbank funding is cut, the banks without enough cash sell public debt, its price falls and everybody who holds it loses. On what is left, Eisenberg-Noe (2001) clearing, with deposits first, says who stops paying; DebtRank as of Bardoscia et al. (2015) says how much equity the network destroys on top. What was already broken before the shock is taken out. The result is a range over the networks, for the system and for groups of at least three banks with equity.
+
+**`report`**, a function at the root: from the two documents to the whole `EnsembleContagionSummary` 1.1, with the exact run, the SHA-256 of the balance sheets and the version of the engine. The command line and Python only call this.
 
 ## From a terminal
 
@@ -76,7 +87,7 @@ Who owes whom is not known, so a result should come from many possible networks 
 
 ```rust
 use finnet_core::contract::NetworkMethod;
-use finnet_core::reconstruction::{NetworkSampler, NetworkSettings, Margins, ReconstructionError};
+use finnet_core::reconstruction::{Margins, NetworkSampler, NetworkSettings, ReconstructionError};
 
 fn main() -> Result<(), ReconstructionError> {
     let margins = Margins::new(vec![9.0, 6.0, 0.0, 5.0], vec![2.0, 3.0, 8.0, 7.0])?;
