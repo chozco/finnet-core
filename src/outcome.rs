@@ -23,7 +23,7 @@ pub(crate) struct Banks {
 /// What the shock causes on one network. The amounts of each bank are for adding them up, never for publishing them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NetworkOutcome {
-    /// Banks that cannot pay everything they owe, and could without the shock.
+    /// Banks with equity that cannot pay everything they owe, and could without the shock.
     pub(crate) defaults: Vec<bool>,
     /// What they stop paying to others, over everything that the banks owe to others.
     pub(crate) unpaid_interbank_ratio: f64,
@@ -86,7 +86,12 @@ impl Banks {
         };
         let (before, broken) = clear(&self.assets)?;
         let (after, defaults) = clear(&self.assets_left)?;
-        let rank = debtrank(network, &self.equity, &self.initial_damage, limits)?;
+        let rank = debtrank(
+            network,
+            &self.equity,
+            &self.initial_damage,
+            limits.max_iterations,
+        )?;
 
         let shares = before.paid_share.iter().zip(&after.paid_share);
         let unpaid = owed.iter().zip(shares);
@@ -104,7 +109,8 @@ impl Banks {
             defaults: defaults
                 .iter()
                 .zip(&broken)
-                .map(|(defaults, was_broken)| *defaults && !was_broken)
+                .zip(&self.equity)
+                .map(|((defaults, was_broken), equity)| *defaults && !was_broken && *equity > 0.0)
                 .collect(),
             unpaid_interbank_ratio: if total > 0.0 { unpaid / total } else { 0.0 },
             network_loss: damages
@@ -183,10 +189,10 @@ mod tests {
         assert_close("losses", &hit.network_loss, &[0.0, 0.0, 15.0 / 7.0]);
     }
 
-    /// A bank that owes 4 to another one and 12 to its depositors, and has 16.
+    /// A bank that owes 4 to another one and 12 to its depositors, and has 17.
     fn just_enough(loss: f64) -> Case {
         Case {
-            assets: vec![16.0, 100.0],
+            assets: vec![17.0, 100.0],
             deposits: vec![12.0, 0.0],
             debts: vec![(0, 1, 4.0)],
             losses: vec![loss, 0.0],
@@ -202,12 +208,72 @@ mod tests {
             ..LIMITS
         };
         let allowance = 2.0_f64.powi(-16);
-        for (loss, defaults) in [(allowance, 0), (allowance * (1.0 + 1e-6), 1)] {
-            let case = just_enough(loss);
+        for (short, defaults) in [(allowance, 0), (allowance * (1.0 + 1e-6), 1)] {
+            let case = just_enough(1.0 + short);
             let outcome = banks(&case).outcome(&case.network(), limits).unwrap();
-            assert_eq!(count(&outcome), defaults, "{loss}");
+            assert_eq!(count(&outcome), defaults, "{short}");
         }
-        assert_eq!(count(&outcome(&just_enough(0.0))), 0);
+        assert_eq!(count(&outcome(&just_enough(1.0))), 0);
+    }
+
+    #[test]
+    fn ac_014_the_floor_of_the_network_is_part_of_the_allowance() {
+        // Two more banks owe each other so much that the floor is a little over 1.
+        let large = 2.0_f64.powi(40);
+        for (short, defaults) in [(1.0, 0), (1.2, 1)] {
+            let few = just_enough(1.0 + short);
+            let case = Case {
+                assets: vec![17.0, 100.0, 1.0, 1.0],
+                deposits: vec![12.0, 0.0, 0.0, 0.0],
+                other_liabilities: vec![0.0; 4],
+                debts: vec![(0, 1, 4.0), (2, 3, large / 2.0), (3, 2, large / 2.0)],
+                losses: vec![1.0 + short, 0.0, 0.0, 0.0],
+                ..few
+            };
+            let limits = Limits {
+                tolerance: 1e-15,
+                ..LIMITS
+            };
+            let outcome = banks(&case).outcome(&case.network(), limits).unwrap();
+            assert_eq!(count(&outcome), defaults, "{short}");
+        }
+    }
+
+    #[test]
+    fn a_bank_without_equity_is_never_a_default_of_the_shock() {
+        // With an equity of 0 it still pays, and losing 1 it no longer does.
+        for (assets, defaults) in [(95.0, 0), (95.5, 1)] {
+            let case = Case {
+                assets: vec![assets, 100.0, 100.0],
+                losses: vec![1.0, 0.0, 0.0],
+                ..case("A1")
+            };
+            assert_eq!(case.equity()[0], assets - 95.0);
+            let outcome = outcome(&case);
+            assert_eq!(count(&outcome), defaults, "{assets}");
+            assert!(outcome.unpaid_interbank_ratio > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_shock_does_not_reach_who_has_nothing_to_do_with_it() {
+        // Two pairs that owe each other 1,000. The first is short by less than the tolerance, and would take millions of rounds
+        // to stop paying. The second one is hit, and takes thousands.
+        let pairs = Case {
+            assets: vec![9.9995, 10.0001, 11.0, 10.01],
+            deposits: vec![10.0; 4],
+            other_liabilities: vec![0.0; 4],
+            debts: vec![(0, 1, 1e3), (1, 0, 1e3), (2, 3, 1e3), (3, 2, 1e3)],
+            losses: vec![0.0, 0.0, 2.0, 0.0],
+            ..case("E1")
+        };
+        let limits = Limits {
+            tolerance: 1e-6,
+            ..LIMITS
+        };
+        let outcome = banks(&pairs).outcome(&pairs.network(), limits).unwrap();
+        assert_eq!(outcome.defaults, [false, false, true, true]);
+        assert!((outcome.unpaid_interbank_ratio - 0.5).abs() < 1e-3);
     }
 
     #[test]
@@ -229,10 +295,10 @@ mod tests {
 
     #[test]
     fn ec_003_ec_005_a_bank_that_only_owes_deposits_can_default() {
-        // Nobody borrowed, and the first bank loses more than its equity of 4.
+        // Nobody borrowed, and the first bank loses more than its equity of 5.
         let mut case = Case {
             debts: vec![],
-            ..just_enough(5.0)
+            ..just_enough(6.0)
         };
         assert_eq!(network(2, &[]).liabilities, [0.0; 9]);
         let result = outcome(&case);
@@ -385,7 +451,7 @@ mod tests {
                     }
                 }
                 let damage = |case: &Case| {
-                    debtrank(&network, &case.equity(), &case.initial_damage(), LIMITS).map(|rank| rank.damage)
+                    debtrank(&network, &case.equity(), &case.initial_damage(), LIMITS.max_iterations).map(|rank| rank.damage)
                 };
                 if let (Ok(damage), Ok(more)) = (damage(&case), damage(&larger)) {
                     for (damage, more) in damage.iter().zip(&more) {

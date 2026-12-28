@@ -1,6 +1,5 @@
 //! The second channel: how much equity is lost because the debtors are worth less (DebtRank, Bardoscia et al., 2015).
 
-use crate::clearing::Limits;
 use crate::reconstruct::ReconstructedNetwork;
 use crate::stress::{Channel, ChannelError};
 
@@ -12,6 +11,10 @@ pub(crate) struct DebtRank {
     pub(crate) max_residual: f64,
 }
 
+/// A smaller change is only rounding. The tolerance of the run is not enough here: if two banks lent each other more than their
+/// equity, a loss grows each time that it goes around, and one that starts below the tolerance ends up taking everything.
+const ROUNDING: f64 = 1e-15;
+
 /// The damage of each bank is the one of its own loss, plus what it lent to each debtor times the damage of that debtor, over
 /// its equity. This finds the smallest solution, which is where passing on every new loss ends.
 ///
@@ -21,32 +24,31 @@ pub(crate) fn debtrank(
     network: &ReconstructedNetwork,
     equity: &[f64],
     initial: &[f64],
-    limits: Limits,
+    max_iterations: usize,
 ) -> Result<DebtRank, ChannelError> {
     let mut damage = initial.to_vec();
     let mut iterations = 0;
     loop {
-        let mut next = initial.to_vec();
-        for (debts, damage) in network.liabilities.chunks_exact(network.size).zip(&damage) {
-            for ((next, debt), equity) in next.iter_mut().zip(debts).zip(equity) {
-                if *equity > 0.0 {
-                    *next += damage * debt / equity;
-                }
-            }
+        let mut max_residual = 0.0_f64;
+        for creditor in (0..equity.len()).filter(|bank| equity[*bank] > 0.0) {
+            let lent = network.liabilities[creditor..].iter().step_by(network.size);
+            let lost: f64 = damage
+                .iter()
+                .zip(lent)
+                .map(|(damage, debt)| damage * debt)
+                .sum();
+            let next = (initial[creditor] + lost / equity[creditor]).min(1.0);
+            max_residual = max_residual.max((next - damage[creditor]).abs());
+            // The banks that come after already see it, which takes about half the rounds.
+            damage[creditor] = next;
         }
-        next.iter_mut().for_each(|damage| *damage = damage.min(1.0));
-        let changes = next
-            .iter()
-            .zip(&damage)
-            .map(|(next, now)| (next - now).abs());
-        let max_residual = changes.fold(0.0, f64::max);
-        if max_residual <= limits.tolerance {
+        if max_residual <= ROUNDING {
             return Ok(DebtRank {
                 damage,
                 max_residual,
             });
         }
-        if iterations == limits.max_iterations {
+        if iterations == max_iterations {
             return Err(ChannelError::NotConverged {
                 channel: Channel::DebtRank,
                 iterations,
@@ -54,7 +56,6 @@ pub(crate) fn debtrank(
             });
         }
         iterations += 1;
-        damage = next;
     }
 }
 
@@ -67,9 +68,15 @@ mod tests {
     fn ac_015_the_damage_of_each_case() {
         for case in cases() {
             let initial = case.initial_damage();
-            let rank = debtrank(&case.network(), &case.equity(), &initial, LIMITS).unwrap();
+            let rank = debtrank(
+                &case.network(),
+                &case.equity(),
+                &initial,
+                LIMITS.max_iterations,
+            )
+            .unwrap();
             assert_close(case.name, &rank.damage, &case.damage);
-            assert!(rank.max_residual <= LIMITS.tolerance);
+            assert!(rank.max_residual <= ROUNDING);
         }
     }
 
@@ -80,7 +87,7 @@ mod tests {
             &case.network(),
             &case.equity(),
             &case.initial_damage(),
-            LIMITS,
+            LIMITS.max_iterations,
         );
         let first = rank.unwrap().damage[0];
         assert!(
@@ -97,7 +104,7 @@ mod tests {
             &case.network(),
             &case.equity(),
             &case.initial_damage(),
-            LIMITS,
+            LIMITS.max_iterations,
         );
         assert_close("A1", &rank.unwrap().damage, &[0.8, 1.0, 1.0]);
     }
@@ -107,9 +114,14 @@ mod tests {
         // The second bank lent to the first, and borrowed from the third.
         let network = network(3, &[(0, 1, 1.0), (1, 2, 1.0)]);
         let damage = |equity: f64| {
-            debtrank(&network, &[1.0, equity, 1.0], &[0.5, 0.0, 0.0], LIMITS)
-                .unwrap()
-                .damage
+            debtrank(
+                &network,
+                &[1.0, equity, 1.0],
+                &[0.5, 0.0, 0.0],
+                LIMITS.max_iterations,
+            )
+            .unwrap()
+            .damage
         };
         assert_eq!(damage(0.0), [0.5, 0.0, 0.0]);
         assert_eq!(damage(-1.0), [0.5, 0.0, 0.0]);
@@ -124,7 +136,7 @@ mod tests {
             &case.network(),
             &case.equity(),
             &case.initial_damage(),
-            LIMITS,
+            LIMITS.max_iterations,
         );
         assert_close("F1", &rank.unwrap().damage, &[1.0, 0.8]);
     }
@@ -132,23 +144,33 @@ mod tests {
     #[test]
     fn rounds_that_run_out_are_an_error() {
         let case = case("B1");
-        let limits = Limits {
-            max_iterations: 3,
-            ..LIMITS
-        };
-        let rank = debtrank(
-            &case.network(),
-            &case.equity(),
-            &case.initial_damage(),
-            limits,
-        );
+        let rank = debtrank(&case.network(), &case.equity(), &case.initial_damage(), 1);
         let ChannelError::NotConverged {
             channel,
             iterations,
             residual,
         } = rank.unwrap_err();
-        assert_eq!((channel, iterations), (Channel::DebtRank, 3));
-        // In the fourth round, a sixteenth of the first damage comes back.
+        assert_eq!((channel, iterations), (Channel::DebtRank, 1));
+        // The first damage goes around the whole ring in a round, and in the second a sixteenth of it comes back.
         assert!((residual - 0.4 / 16.0).abs() < 1e-12, "{residual}");
+    }
+
+    #[test]
+    fn a_loss_that_grows_is_followed_to_the_end() {
+        // G and H lent each other three times their equity, so each time around the loss is nine times larger. It starts in a
+        // ten-millionth of it.
+        let equity = [1.0, 1e7, 1e7];
+        let network = network(3, &[(0, 1, 1.0), (1, 2, 3e7), (2, 1, 3e7)]);
+        let rank = debtrank(&network, &equity, &[1.0, 0.0, 0.0], 100).unwrap();
+        assert_eq!(rank.damage, [1.0; 3]);
+        // Lending each other half of it, almost nothing is lost.
+        let network = self::network(3, &[(0, 1, 1.0), (1, 2, 5e6), (2, 1, 5e6)]);
+        let rank = debtrank(&network, &equity, &[1.0, 0.0, 0.0], 100).unwrap();
+        assert_close("half", &rank.damage, &[1.0, 1e-7 / 0.75, 0.5e-7 / 0.75]);
+        assert!(
+            (rank.damage[1] - 1e-7 / 0.75).abs() < 1e-15,
+            "{:?}",
+            rank.damage
+        );
     }
 }

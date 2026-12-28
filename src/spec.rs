@@ -12,7 +12,7 @@ use thiserror::Error;
 use crate::contracts::InstitutionMarginSnapshot;
 use crate::ensemble::NetworkMethod;
 use crate::reconstruct::MAX_TOLERANCE;
-use crate::snapshot::is_date;
+use crate::snapshot::{is_date, rounding};
 
 const SCHEMA_VERSION: &str = "1.1";
 
@@ -79,6 +79,7 @@ pub enum LiabilitiesRank {
 
 /// How far the price falls.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum PriceImpact {
     /// The fall if every security were sold.
     PerFractionSold(f64),
@@ -90,6 +91,7 @@ pub enum PriceImpact {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Target {
     All,
     Group(String),
@@ -119,6 +121,7 @@ pub enum ReserveRelease {
 
 /// What hits the banks. Every `fraction` is above 0 and up to 1.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Shock {
     ExternalAssetLoss {
         target: Target,
@@ -370,7 +373,7 @@ impl StressSpec {
             let securities = snapshot.institutions.iter().map(|i| i.sovereign_securities);
             let in_dollars = securities.sum::<f64>() * snapshot.amount_unit as f64 / exchange_rate;
             let fall = per_usd_sold * in_dollars;
-            if fall > 1.0 {
+            if fall > 1.0 + rounding(1.0) {
                 return Err(SpecError::ImpactOutOfRange { fall });
             }
         }

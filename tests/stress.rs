@@ -91,6 +91,10 @@ fn ac_001_what_is_wrong_is_said_before_drawing() {
     let error = StressRun::new(&example(), &spec).unwrap_err();
     assert!(matches!(error, StressError::Spec(_)), "{error}");
 
+    let banks = (0..3).map(|_| bank("A", 9e307, 1.0, 0.0, 0.0)).collect();
+    let error = run(banks, &run_of(json!([]))).unwrap_err();
+    assert!(error.to_string().contains("too large to add up"), "{error}");
+
     // B1 owes and is owed more than there is.
     let banks = vec![
         bank("A", 10.0, 1.0, 10.0, 9.0),
@@ -171,37 +175,32 @@ fn ac_022_a_failed_network_does_not_dilute_the_others() {
 }
 
 #[test]
-fn ac_018_the_largest_error_is_that_of_the_tolerance_asked_for() {
-    // Each bank lent 10 to the other with an equity of 20, so each round adds half of the one before and none is the last.
-    let banks = || {
-        vec![
-            bank("A", 50.0, 30.0, 10.0, 10.0),
-            bank("A", 50.0, 30.0, 10.0, 10.0),
-        ]
+fn ac_018_the_largest_error_is_that_of_the_payments() {
+    // Each one owes 10 to the other and 10 to somebody else, and is left with 5. They end up paying half, and in each round
+    // half of what was missing is still missing.
+    let one = || InstitutionBalance {
+        other_liabilities: 10.0,
+        ..bank("A", 15.0, 0.0, 10.0, 10.0)
     };
-    for tolerance in [1e-6, 1e-9, 1e-12] {
-        let mut spec = run_of(json!([loss_of("B1", 8.0)]));
+    for tolerance in [1e-6, 1e-9] {
+        let mut spec = run_of(json!([loss_of("B1", 10.0), loss_of("B2", 10.0)]));
         spec["tolerance"] = json!(tolerance);
-        let summary = run(banks(), &spec).unwrap();
+        let summary = run(vec![one(), one()], &spec).unwrap();
         let error = summary.convergence.max_residual;
         assert!(
-            error <= tolerance && error > tolerance / 2.5,
+            error <= 1.01 * tolerance && error > tolerance / 2.01,
             "{error} with {tolerance}"
         );
-        // The first one loses 8/20 / (1 - 1/4) in all, and the second half of that.
-        let added = summary.contagion.debtrank_ratio.median;
-        assert!(
-            (added - (0.8 - 0.4) / 2.0).abs() <= 2.0 * tolerance,
-            "{added}"
-        );
+        let unpaid = summary.contagion.unpaid_interbank_ratio.median;
+        assert!((unpaid - 0.5).abs() <= 2.1 * tolerance, "{unpaid}");
     }
 }
 
-/// Two banks that owe 1,000 to each other. The first one is short by 1, and each round by one more.
+/// Two banks that owe 1,000 to each other. If the first one loses 2, they are short by half a unit each time around.
 fn slow_ring() -> Vec<InstitutionBalance> {
     vec![
         bank("A", 10.0, 9.0, 1_000.0, 1_000.0),
-        bank("A", 10.0, 10.0, 1_000.0, 1_000.0),
+        bank("A", 10.0, 9.5, 1_000.0, 1_000.0),
     ]
 }
 
@@ -231,7 +230,8 @@ fn ec_006_no_network_no_summary() {
     spec["max_iterations"] = json!(10_000);
     let summary = run(slow_ring(), &spec).unwrap();
     assert_point(summary.contagion.defaults, 2.0);
-    assert_point(summary.contagion.unpaid_interbank_ratio, 1.0);
+    // The second one ends up paying the half unit that it has left, out of the 2,000.
+    assert_point(summary.contagion.unpaid_interbank_ratio, 1.0 - 0.5 / 2_000.0);
 }
 
 #[test]
@@ -379,6 +379,9 @@ fn ac_020_each_flag_at_its_limit_and_past_it() {
     assert_eq!(flags(with_gap(100.0, 126.0), 1_000), gap);
     assert_eq!(flags(with_gap(100.0, 75.0), 1_000), []);
     assert_eq!(flags(with_gap(100.0, 74.0), 1_000), gap);
+    // Nobody borrowed, so the gap has no ratio.
+    assert_eq!(flags(with_gap(0.0, 100.0), 1_000), gap);
+    assert_eq!(flags(with_gap(0.0, 0.0), 1_000), []);
     let mut tiny = with_gap(100.0, 100.0);
     tiny[2].interbank_liabilities_total = 1e-11;
     assert_eq!(flags(tiny, 1_000), [Flag::InstitutionsBelowFloor]);

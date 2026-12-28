@@ -170,7 +170,9 @@ mod tests {
             credit: 5.0,
             ..Holdings::default()
         };
-        let snapshot = snapshot(&[("W", "One", w()), ("X", "One", w())]);
+        let mut snapshot = snapshot(&[("W", "One", w()), ("X", "One", w())]);
+        // What others owe it is not part of what it can lose here.
+        snapshot.institutions[0].equity = 100.0;
         let credit = Shock::PrivateCreditLoss {
             target: Target::Institution("W".into()),
             fraction: 1.0,

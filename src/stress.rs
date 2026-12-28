@@ -97,6 +97,7 @@ pub struct StressRun {
     banks: Banks,
     groups: Vec<Group>,
     limits: Limits,
+    has_wide_gap: bool,
 }
 
 impl StressRun {
@@ -109,6 +110,14 @@ impl StressRun {
         spec: &StressSpec,
     ) -> Result<Self, StressError> {
         let margins = snapshot.margins()?;
+        let amounts = snapshot.institutions.iter();
+        let everything: f64 = amounts
+            .map(|i| i.external_assets + i.interbank_assets_total + i.equity.abs())
+            .sum();
+        if !everything.is_finite() {
+            let reason = "their amounts are too large to add up";
+            return Err(SnapshotError::schema("institutions", reason).into());
+        }
         spec.validate()?;
         spec.validate_against(snapshot)?;
         let takes_cash = |shock: &&Shock| {
@@ -129,11 +138,15 @@ impl StressRun {
             max_iterations: spec.max_iterations,
         };
         let losses = losses(snapshot, &spec.shocks);
+        let sum = |amounts: &[f64]| amounts.iter().sum::<f64>();
+        let (borrowed, lent) = (sum(margins.owed()), sum(margins.lent()));
         let institutions = snapshot.institutions.iter();
         Ok(Self {
             sampler: NetworkSampler::new(&margins, settings)?,
             banks: Banks::new(snapshot, &losses, spec.other_liabilities_rank),
             groups: join_small(institutions.map(|i| i.institution_group.as_str())),
+            // If nobody borrowed, any loan is a gap.
+            has_wide_gap: (lent - borrowed).abs() > WIDE_GAP * borrowed,
             limits: Limits {
                 tolerance: spec.tolerance,
                 max_iterations: spec.max_iterations,
@@ -215,7 +228,7 @@ impl StressRun {
             unpaid_interbank_ratio: band(&outcomes, |outcome| outcome.unpaid_interbank_ratio),
         };
         Ok(StressSummary {
-            flags: flags(&replicas, &networks.network, &direct, &convergence),
+            flags: flags(&replicas, self.has_wide_gap, &direct, &convergence),
             groups: self
                 .groups
                 .iter()
@@ -286,18 +299,14 @@ fn band(outcomes: &[NetworkOutcome], value: impl Fn(&NetworkOutcome) -> f64) -> 
 
 fn flags(
     replicas: &ReplicaCounts,
-    network: &NetworkSummary,
+    has_wide_gap: bool,
     direct: &DirectSummary,
     convergence: &StressConvergence,
 ) -> Vec<Flag> {
-    let is_wide = |gap: f64| gap.abs() > WIDE_GAP;
     let networks = &convergence.networks;
     [
         (replicas.requested < FEW_NETWORKS, Flag::EnsembleBelow1000),
-        (
-            network.interbank_gap_ratio.is_some_and(is_wide),
-            Flag::InterbankGapAbove25Percent,
-        ),
+        (has_wide_gap, Flag::InterbankGapAbove25Percent),
         (networks.unconverged_replicas > 0, Flag::UnconvergedReplicas),
         (replicas.failed > 0, Flag::FailedReplicas),
         (
@@ -369,7 +378,8 @@ impl LiquiditySummary {
 #[non_exhaustive]
 pub struct ContagionSummary {
     pub debtrank_ratio: Band,
-    /// Banks that cannot pay everything they owe.
+    /// Banks that cannot pay everything they owe, by more than the tolerance of the run. The looser it is, the more a bank may
+    /// leave unpaid without being one.
     pub defaults: Band,
     /// The share of the networks where at least one bank defaults.
     pub any_default_share: f64,
@@ -394,7 +404,8 @@ pub struct GroupSummary {
 pub struct StressConvergence {
     #[serde(flatten)]
     pub networks: ConvergenceSummary,
-    /// The largest error of a bank in the payments and in DebtRank, as a share of its own amount.
+    /// The largest error of a bank in the payments and in DebtRank, as a share of its own amount. It is how far each one is
+    /// from its own equation, and not from the exact answer.
     pub max_residual: f64,
 }
 

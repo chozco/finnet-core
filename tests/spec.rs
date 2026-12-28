@@ -508,4 +508,14 @@ fn ac_005_a_fall_of_exactly_everything_is_accepted_and_more_is_not() {
     let error = spec(0.09375).validate_against(&snapshot).unwrap_err();
     assert_eq!(error, SpecError::ImpactOutOfRange { fall: 1.5 });
     assert_eq!(error.code(), "IMPACT_OUT_OF_RANGE");
+    assert!(spec(0.0625 * (1.0 + 1e-9))
+        .validate_against(&snapshot)
+        .is_err());
+
+    // 1 thousand at 29 for a dollar, and 0.029 for each one. In binary it is a hair above 1.
+    snapshot.institutions[0].sovereign_securities = 1.0;
+    snapshot.institutions[1].sovereign_securities = 0.0;
+    let impact = json!({"per_usd_sold": 0.029, "exchange_rate": 29.0});
+    let spec = read(&with(haircut(), "/price_impact", impact)).unwrap();
+    assert_eq!(spec.validate_against(&snapshot), Ok(()));
 }

@@ -229,7 +229,7 @@ impl InstitutionBalance {
 
 /// What adding a few amounts of this size may lose. Decimals such as 0.01 are not exact in binary, so without it a balance
 /// sheet that is off by exactly the tolerance would be rejected.
-fn rounding(size: f64) -> f64 {
+pub(crate) fn rounding(size: f64) -> f64 {
     8.0 * f64::EPSILON * size
 }
 

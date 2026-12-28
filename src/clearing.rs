@@ -32,7 +32,7 @@ pub(crate) struct Clearing {
 
 /// The payments when every bank pays what it can: deposits first, and then its debts in proportion.
 ///
-/// It starts from full payment and only goes down. If there is more than one solution, that gives the one where the most is
+/// It starts from full payment and a bank only goes down. If there is more than one solution, that gives the one where the most is
 /// paid.
 pub(crate) fn clear(
     network: &ReconstructedNetwork,
@@ -56,11 +56,15 @@ pub(crate) fn clear(
         let (mut max_residual, mut is_met) = (0.0_f64, true);
         for i in (0..banks).filter(|i| shared[*i] > 0.0) {
             let left = books.assets[i] + collected[i] - first[i];
-            // Never up: rounding could, and then the payments might not settle.
-            next[i] = (left / shared[i]).clamp(0.0, paid_share[i]);
-            let error = paid_share[i] - next[i];
+            let payable = (left / shared[i]).max(0.0);
+            let error = paid_share[i] - payable;
+            // A bank that is close enough stays where it is. If it moved while others settle, how long they take would
+            // decide what it pays, even if they have nothing to do with it.
+            if error * shared[i] > limits.tolerance * shared[i] + floor {
+                is_met = false;
+                next[i] = payable;
+            }
             max_residual = max_residual.max(error);
-            is_met &= error * shared[i] <= limits.tolerance * shared[i] + floor;
         }
         if is_met {
             return Ok(Clearing {
