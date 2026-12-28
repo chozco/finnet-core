@@ -525,3 +525,21 @@ fn ac_005_a_fall_of_exactly_everything_is_accepted_and_more_is_not() {
     let spec = read(&with(haircut(), "/price_impact", impact)).unwrap();
     assert_eq!(spec.validate_against(&snapshot), Ok(()));
 }
+
+// ---- User story 1 of plan 005: a run that comes back the same
+
+#[test]
+fn ac_003_a_number_of_17_digits_comes_back_the_same() {
+    // Xorshift: numbers from 0 to 1 with every one of their digits.
+    let mut state = 88_172_645_463_325_252_u64;
+    let mut different = 0;
+    for _ in 0..200_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let number = (state >> 11) as f64 / (1_u64 << 53) as f64;
+        let read: f64 = serde_json::from_str(&number.to_string()).unwrap();
+        different += usize::from(read.to_bits() != number.to_bits());
+    }
+    assert_eq!(different, 0);
+}
