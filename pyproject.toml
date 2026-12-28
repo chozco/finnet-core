@@ -4,10 +4,17 @@ build-backend = "maturin"
 
 [project]
 name = "finnet-core"
-version = "0.1.0"
-description = "Rust core bindings for directed financial graph reconstruction and contagion stress testing."
-requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+# From Cargo.toml, the only place where they are written.
+dynamic = ["version", "description", "readme", "license", "authors", "keywords"]
+requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+]
 
 [tool.maturin]
-features = ["python"]
+features = ["extension-module"]
+# The package for Rust leaves the types out, and the one of the sources for Python is made from it.
+include = [{ path = "finnet_core.pyi", format = "sdist" }]

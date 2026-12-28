@@ -8,7 +8,10 @@ mod hand_solved;
 mod liquidity;
 mod newton;
 mod outcome;
+#[cfg(feature = "python")]
+mod python;
 pub mod reconstruct;
+pub mod report;
 mod shocks;
 pub mod snapshot;
 mod sparse;

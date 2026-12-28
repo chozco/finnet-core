@@ -6,6 +6,7 @@
 use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -40,7 +41,7 @@ impl SpecError {
         }
     }
 
-    fn schema(field: impl Into<String>, reason: impl Into<String>) -> Self {
+    pub(crate) fn schema(field: impl Into<String>, reason: impl Into<String>) -> Self {
         Self::SchemaInvalid {
             field: field.into(),
             reason: reason.into(),
@@ -48,7 +49,8 @@ impl SpecError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// It is written with the names and the order of the contract, and what is read back is the same run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StressSpec {
     pub schema_version: String,
     /// `YYYY-MM-DD`, the date of the balance sheets.
@@ -69,7 +71,8 @@ pub struct StressSpec {
 }
 
 /// When the liabilities that are neither deposits nor interbank debt are paid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LiabilitiesRank {
     /// With the interbank debt.
     PariPassu,
@@ -78,11 +81,13 @@ pub enum LiabilitiesRank {
 }
 
 /// How far the price falls.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PriceImpact {
     /// The fall if every security were sold.
     PerFractionSold(f64),
+    #[serde(untagged)]
     PerUsdSold {
         per_usd_sold: f64,
         /// Units of the currency of the balance sheets for a dollar.
@@ -98,14 +103,16 @@ pub enum Target {
     Institution(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LossSize {
     Fraction(f64),
     /// In the unit of the balance sheets. Only for one institution.
     Amount(f64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DepositCurrency {
     Local,
     Foreign,
@@ -113,18 +120,21 @@ pub enum DepositCurrency {
 }
 
 /// How much of the reserves at the central bank a withdrawal sets free.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReserveRelease {
     Proportional,
     Full,
 }
 
 /// What hits the banks. Every `fraction` is above 0 and up to 1.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Shock {
     ExternalAssetLoss {
         target: Target,
+        #[serde(flatten)]
         size: LossSize,
     },
     PrivateCreditLoss {
@@ -182,6 +192,24 @@ impl Shock {
             | Self::PrivateCreditLoss { .. }
             | Self::CentralBankHaircut { .. } => false,
         }
+    }
+}
+
+impl Serialize for Target {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(tag = "scope", rename_all = "snake_case")]
+        enum Named<'a> {
+            All,
+            Group { institution_group: &'a str },
+            Institution { institution_id: &'a str },
+        }
+        let named = match self {
+            Self::All => Named::All,
+            Self::Group(institution_group) => Named::Group { institution_group },
+            Self::Institution(institution_id) => Named::Institution { institution_id },
+        };
+        named.serialize(serializer)
     }
 }
 
@@ -621,8 +649,15 @@ impl<'a> Fields<'a> {
     }
 
     fn number(&self, name: &str) -> Result<f64, SpecError> {
-        let value = self.value(name).as_f64();
-        value.ok_or_else(|| self.must_be(name, "a number"))
+        let value = self.value(name);
+        let number = value.as_f64();
+        let number = number.ok_or_else(|| self.must_be(name, "a number"))?;
+        // Above 2^53 not every whole number has its place, and the run has to come back as it was.
+        let is_kept = |whole: u64| number as u128 == u128::from(whole);
+        if value.as_u64().is_some_and(|whole| !is_kept(whole)) {
+            return Err(self.must_be(name, "a number with fewer digits"));
+        }
+        Ok(number)
     }
 
     /// For JSON Schema a whole number may be written `42.0`.

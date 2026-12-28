@@ -5,6 +5,12 @@ edition = "2021"
 license = "Apache-2.0"
 description = "Deterministic systemic risk, interbank network reconstruction, and contagion stress-testing engine over directed weighted financial graphs."
 authors = ["Lucas Fernandez"]
+repository = "https://github.com/chozco/finnet-core"
+readme = "README.md"
+keywords = ["finance", "systemic-risk", "contagion", "networks", "stress-test"]
+categories = ["finance", "simulation", "science"]
+# What is only for Python, and the test that reads it. The fixtures stay: the hand-solved cases and the README read them.
+exclude = ["pyproject.toml", "*.pyi", "tests/python/", "tests/manifest.rs"]
 
 [lib]
 name = "finnet_core"
@@ -16,16 +22,22 @@ path = "src/bin/finnet_cli.rs"
 
 [features]
 default = []
+# The module of Python. `cargo test --features python` works with it.
 python = ["dep:pyo3"]
+# Only for maturin: with it, a program that is not Python cannot be linked in Linux.
+extension-module = ["python", "pyo3/extension-module"]
 
 [dependencies]
 rayon = "1.10"
 rand = "0.8"
 rand_chacha = "0.3"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# With `float_roundtrip`, a number comes back with its last digit. Without it, one in ten of 17 digits does not.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.11"
 thiserror = "2.0"
-pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
+# One wheel for Python 3.12 and newer.
+pyo3 = { version = "0.23", features = ["abi3-py312"], optional = true }
 
 [dev-dependencies]
 proptest = { version = "1.12", default-features = false, features = ["std"] }

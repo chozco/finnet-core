@@ -525,3 +525,183 @@ fn ac_005_a_fall_of_exactly_everything_is_accepted_and_more_is_not() {
     let spec = read(&with(haircut(), "/price_impact", impact)).unwrap();
     assert_eq!(spec.validate_against(&snapshot), Ok(()));
 }
+
+// ---- User story 1 of plan 005: a run that comes back the same
+
+#[test]
+fn ac_003_a_number_of_17_digits_comes_back_the_same() {
+    // Xorshift: numbers from 0 to 1 with every one of their digits.
+    let mut state = 88_172_645_463_325_252_u64;
+    let mut different = 0;
+    for _ in 0..200_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let number = (state >> 11) as f64 / (1_u64 << 53) as f64;
+        let read: f64 = serde_json::from_str(&number.to_string()).unwrap();
+        different += usize::from(read.to_bits() != number.to_bits());
+    }
+    assert_eq!(different, 0);
+}
+
+#[test]
+fn ac_003_a_whole_number_that_would_change_is_rejected() {
+    let amount = |amount: u64| with(example(), "/shocks/0/amount", json!(amount));
+    // Above 2^53 not every whole number has its place.
+    for exact in [4, 9_007_199_254_740_992, 9_007_199_254_740_994, 1 << 63] {
+        let spec = read(&amount(exact)).unwrap();
+        let size = LossSize::Amount(exact as f64);
+        assert!(
+            matches!(&spec.shocks[0], Shock::ExternalAssetLoss { size: found, .. } if *found == size)
+        );
+    }
+    for changed in [9_007_199_254_740_993, 12_345_678_901_234_567, u64::MAX] {
+        assert_eq!(
+            rejected_field(&amount(changed)),
+            "shocks[0].amount",
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn ac_003_the_three_examples_come_back_equal() {
+    for text in [LOSS, WITHDRAWAL, FUNDING_CUT] {
+        let spec = StressSpec::from_json(text).unwrap();
+        let written = serde_json::to_string(&spec).unwrap();
+        let (expected, found): (Value, Value) = (
+            serde_json::from_str(text).unwrap(),
+            serde_json::from_str(&written).unwrap(),
+        );
+        assert_eq!(found, expected);
+        // And in the same order.
+        let place = |field: &str| written.find(&format!("\"{field}\":")).unwrap();
+        let fields = [
+            "schema_version",
+            "seed",
+            "network",
+            "shocks",
+            "price_impact",
+            "tolerance",
+        ];
+        assert!(fields.is_sorted_by_key(|field| place(field)), "{written}");
+    }
+}
+
+#[test]
+fn ac_003_null_is_still_there() {
+    let spec = read(&example()).unwrap();
+    let written = serde_json::to_value(&spec).unwrap();
+    let written = written.as_object().unwrap();
+    for field in ["price_impact", "exercise_central_bank_puts"] {
+        assert_eq!(written.get(field), Some(&Value::Null), "{field}");
+    }
+}
+
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn target() -> impl Strategy<Value = Target> {
+        prop_oneof![
+            Just(Target::All),
+            ".{1,12}".prop_map(Target::Group),
+            ".{1,12}".prop_map(Target::Institution),
+        ]
+    }
+
+    /// Above 0 and up to 1, with all its digits or with a few.
+    fn part() -> impl Strategy<Value = f64> {
+        prop_oneof![f64::MIN_POSITIVE..=1.0, Just(1.0), Just(0.18)]
+    }
+
+    fn shock() -> impl Strategy<Value = Shock> {
+        let currency = prop_oneof![
+            Just(DepositCurrency::Local),
+            Just(DepositCurrency::Foreign),
+            Just(DepositCurrency::All)
+        ];
+        let release = prop_oneof![
+            Just(ReserveRelease::Proportional),
+            Just(ReserveRelease::Full)
+        ];
+        prop_oneof![
+            (target(), part()).prop_map(|(target, fraction)| {
+                let size = LossSize::Fraction(fraction);
+                Shock::ExternalAssetLoss { target, size }
+            }),
+            (".{1,12}", 1e-9..1e15).prop_map(|(name, amount)| Shock::ExternalAssetLoss {
+                target: Target::Institution(name),
+                size: LossSize::Amount(amount),
+            }),
+            (target(), part())
+                .prop_map(|(target, fraction)| Shock::PrivateCreditLoss { target, fraction }),
+            (part(), any::<bool>()).prop_map(|(fraction, include_public_sector_loans)| {
+                Shock::SecurityHaircut {
+                    fraction,
+                    include_public_sector_loans,
+                }
+            }),
+            part().prop_map(|fraction| Shock::CentralBankHaircut { fraction }),
+            (target(), part(), currency, release).prop_map(
+                |(target, fraction, currency, reserve_release)| Shock::DepositWithdrawal {
+                    target,
+                    fraction,
+                    currency,
+                    reserve_release,
+                }
+            ),
+            (target(), part())
+                .prop_map(|(target, fraction)| Shock::InterbankFundingCut { target, fraction }),
+        ]
+    }
+
+    fn impact() -> impl Strategy<Value = PriceImpact> {
+        prop_oneof![
+            (0.0..=1.0).prop_map(PriceImpact::PerFractionSold),
+            (1e-18..1e-9, 1e-3..1e6).prop_map(|(per_usd_sold, exchange_rate)| {
+                PriceImpact::PerUsdSold {
+                    per_usd_sold,
+                    exchange_rate,
+                }
+            }),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 10_000, failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn ac_003_any_run_comes_back(
+            (seed, set, density) in (any::<u64>(), 1..=100_000_usize, prop::option::of(0.0..=1.0)),
+            shocks in prop::collection::vec(shock(), 0..5),
+            (impact, puts, is_senior) in (impact(), any::<bool>(), any::<bool>()),
+            (tolerance, max_iterations) in (1e-15..=1e-6, 1..=100_000_usize),
+        ) {
+            let sells = shocks.iter().any(|shock| matches!(
+                shock,
+                Shock::SecurityHaircut { .. } | Shock::DepositWithdrawal { .. } | Shock::InterbankFundingCut { .. }
+            ));
+            let (network, ensemble_size) = match density {
+                Some(target_density) => (NetworkMethod::Sparse { target_density }, set),
+                None => (NetworkMethod::Dense, 1),
+            };
+            let spec = StressSpec {
+                schema_version: "1.1".into(),
+                snapshot_date: "2026-10-31".into(),
+                seed,
+                ensemble_size,
+                network,
+                other_liabilities_rank: if is_senior { LiabilitiesRank::Senior } else { LiabilitiesRank::PariPassu },
+                shocks,
+                price_impact: sells.then_some(impact),
+                exercise_central_bank_puts: sells.then_some(puts),
+                tolerance,
+                max_iterations,
+            };
+            let written = serde_json::to_string(&spec).unwrap();
+            prop_assert_eq!(StressSpec::from_json(&written).unwrap(), spec, "{}", written);
+        }
+    }
+}

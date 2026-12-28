@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StressSpec",
+  "description": "Todo lo que define una corrida, salvo los balances. Contrato 1.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "snapshot_date",
+    "seed",
+    "ensemble_size",
+    "network",
+    "other_liabilities_rank",
+    "shocks",
+    "price_impact",
+    "exercise_central_bank_puts",
+    "tolerance",
+    "max_iterations"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.1"
+    },
+    "snapshot_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "ensemble_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "network": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "target_density"
+          ],
+          "properties": {
+            "method": {
+              "const": "sparse"
+            },
+            "target_density": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method"
+          ],
+          "properties": {
+            "method": {
+              "const": "dense"
+            }
+          }
+        }
+      ]
+    },
+    "other_liabilities_rank": {
+      "enum": [
+        "pari_passu",
+        "senior"
+      ]
+    },
+    "shocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/shock"
+      }
+    },
+    "price_impact": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "per_fraction_sold"
+          ],
+          "properties": {
+            "per_fraction_sold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "per_usd_sold",
+            "exchange_rate"
+          ],
+          "properties": {
+            "per_usd_sold": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "exchange_rate": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "tolerance": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1e-06,
+      "description": "Error aceptado en cada banco, como parte de su propio margen. El motor suma un piso fijo de 1e-12 del total de la red."
+    },
+    "max_iterations": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "exercise_central_bank_puts": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Si los bancos ejercen sus puts antes de vender. Null si ningun golpe obliga a vender."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "shocks": {
+            "contains": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "deposit_withdrawal",
+                    "security_haircut",
+                    "interbank_funding_cut"
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "price_impact": {
+            "type": "object"
+          },
+          "exercise_central_bank_puts": {
+            "type": "boolean"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "price_impact": {
+            "type": "null"
+          },
+          "exercise_central_bank_puts": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "network": {
+            "properties": {
+              "method": {
+                "const": "dense"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ensemble_size": {
+            "const": 1
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope"
+          ],
+          "properties": {
+            "scope": {
+              "const": "all"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "institution_group"
+          ],
+          "properties": {
+            "scope": {
+              "const": "group"
+            },
+            "institution_group": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "institution_id"
+          ],
+          "properties": {
+            "scope": {
+              "const": "institution"
+            },
+            "institution_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "shock": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target",
+            "fraction"
+          ],
+          "properties": {
+            "type": {
+              "const": "external_asset_loss"
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target",
+            "amount"
+          ],
+          "properties": {
+            "type": {
+              "const": "external_asset_loss"
+            },
+            "target": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "scope",
+                "institution_id"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "institution"
+                },
+                "institution_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "amount": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target",
+            "fraction"
+          ],
+          "properties": {
+            "type": {
+              "const": "private_credit_loss"
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "fraction",
+            "include_public_sector_loans"
+          ],
+          "properties": {
+            "type": {
+              "const": "security_haircut"
+            },
+            "fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "include_public_sector_loans": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "fraction"
+          ],
+          "properties": {
+            "type": {
+              "const": "central_bank_haircut"
+            },
+            "fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target",
+            "fraction",
+            "currency",
+            "reserve_release"
+          ],
+          "properties": {
+            "type": {
+              "const": "deposit_withdrawal"
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "currency": {
+              "enum": [
+                "local",
+                "foreign",
+                "all"
+              ]
+            },
+            "reserve_release": {
+              "enum": [
+                "proportional",
+                "full"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "target",
+            "fraction"
+          ],
+          "properties": {
+            "type": {
+              "const": "interbank_funding_cut"
+            },
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "fraction": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$id": "stress-spec.schema.json"
+}

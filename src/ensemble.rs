@@ -17,7 +17,8 @@ use crate::reconstruct::{
 use crate::sparse::{Draw, Links};
 
 /// How the links of a network are chosen.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "method", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum NetworkMethod {
     /// Few links: those of a first allocation that meets the totals, and then more until `target_density`, a share from 0 to
@@ -31,8 +32,8 @@ pub enum NetworkMethod {
     Dense,
 }
 
-/// The most networks that a set can have. Their figures take about 100 MB, and running out of memory would end the process
-/// without an error.
+/// The most networks that a set can have. What is kept of each one takes about 100 MB, without what a run of the stress test
+/// adds, and running out of memory would end the process without an error.
 pub const MAX_ENSEMBLE_SIZE: usize = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq)]

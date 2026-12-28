@@ -18,6 +18,11 @@ use crate::spec::{SpecError, StressSpec};
 
 const FEW_NETWORKS: usize = 1_000;
 const WIDE_GAP: f64 = 0.25;
+/// The most banks of a run. Each network takes 8 bytes for each pair, and running out of memory ends the process without an
+/// error.
+pub const MAX_INSTITUTIONS: usize = 2_000;
+/// The most banks times networks: what is kept of each bank on each network is about 40 bytes.
+const MOST_OUTCOMES: usize = 50_000_000;
 
 /// One of the calculations that follow the shock, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +92,23 @@ pub enum StressError {
     },
 }
 
+/// What the contract accepts and the engine cannot take.
+pub(crate) fn check_size(snapshot: &InstitutionMarginSnapshot) -> Result<(), SnapshotError> {
+    let error = |reason: &str| Err(SnapshotError::schema("institutions", reason));
+    let institutions = &snapshot.institutions;
+    if institutions.len() > MAX_INSTITUTIONS {
+        return error("are more than the engine can take");
+    }
+    let amounts = institutions.iter();
+    let everything: f64 = amounts
+        .map(|i| i.external_assets + i.interbank_assets_total + i.equity.abs())
+        .sum();
+    if !everything.is_finite() {
+        return error("their amounts are too large to add up");
+    }
+    Ok(())
+}
+
 /// A run that is ready: everything that can be wrong with it was already checked.
 #[derive(Debug)]
 pub struct StressRun {
@@ -105,17 +127,18 @@ impl StressRun {
         snapshot: &InstitutionMarginSnapshot,
         spec: &StressSpec,
     ) -> Result<Self, StressError> {
+        check_size(snapshot)?;
         let margins = snapshot.margins()?;
-        let amounts = snapshot.institutions.iter();
-        let everything: f64 = amounts
-            .map(|i| i.external_assets + i.interbank_assets_total + i.equity.abs())
-            .sum();
-        if !everything.is_finite() {
-            let reason = "their amounts are too large to add up";
-            return Err(SnapshotError::schema("institutions", reason).into());
-        }
         spec.validate()?;
         spec.validate_against(snapshot)?;
+        let outcomes = snapshot
+            .institutions
+            .len()
+            .saturating_mul(spec.ensemble_size);
+        if outcomes > MOST_OUTCOMES {
+            let reason = "is more than the engine can take with these institutions";
+            return Err(SpecError::schema("ensemble_size", reason).into());
+        }
         let settings = NetworkSettings {
             seed: spec.seed,
             ensemble_size: spec.ensemble_size,
