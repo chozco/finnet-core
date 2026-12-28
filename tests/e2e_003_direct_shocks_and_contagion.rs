@@ -204,6 +204,16 @@ fn ac_007_nobody_loses_more_than_it_has() {
 }
 
 #[test]
+fn ac_007_shocks_on_one_asset_take_that_asset_at_most() {
+    // Two of 60 % take the 30 of credit and not 36, out of an equity of 40.
+    let mut lender = bank("A", 100.0, 60.0, 0.0, 0.0);
+    lender.private_credit = 30.0;
+    let twice = json!([credit(0.6), credit(0.6)]);
+    let summary = run(vec![lender.clone(), lender], &run_of(twice));
+    assert_eq!(summary.direct.initial_loss_ratio, 0.75);
+}
+
+#[test]
 fn ac_008_ac_019_only_the_group_that_is_hit_loses() {
     // 5, 3, 2 and 1 banks, and nobody borrows.
     let groups = [("Big", 5), ("Hit", 3), ("Few", 2), ("Lone", 1)];
@@ -228,6 +238,30 @@ fn ac_008_ac_019_only_the_group_that_is_hit_loses() {
         found,
         [("Big", 5, 0.0), ("Hit", 3, 0.25), ("Otros", 3, 0.0)]
     );
+}
+
+#[test]
+fn ac_019_a_group_with_one_bank_with_equity_is_not_published() {
+    let mut banks = vec![bank("Big", 10.0, 6.0, 0.0, 0.0); 4];
+    banks.extend(vec![bank("Next", 10.0, 6.0, 0.0, 0.0); 3]);
+    // Three banks, and only the last one has equity: the others have exactly 0.
+    banks.extend(vec![bank("Alone", 10.0, 10.0, 0.0, 0.0); 2]);
+    banks.push(bank("Alone", 10.0, 8.0, 0.0, 0.0));
+    let summary = run(banks, &run_of(json!([loss_of("B10", 1.0)])));
+    let found: Vec<(&str, usize, f64)> = summary
+        .groups
+        .iter()
+        .map(|g| {
+            (
+                g.institution_group.as_str(),
+                g.institutions,
+                g.initial_loss_ratio,
+            )
+        })
+        .collect();
+    // 1 over the 2 of that bank and the 12 of the three that join it.
+    assert_eq!(found, [("Big", 4, 0.0), ("Otros", 6, 1.0 / 14.0)]);
+    assert_eq!(summary.direct.insolvent_before_shock, 2);
 }
 
 #[test]

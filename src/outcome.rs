@@ -25,7 +25,8 @@ pub(crate) struct Banks {
 pub(crate) struct NetworkOutcome {
     /// Banks with equity that cannot pay everything they owe, and could without the shock.
     pub(crate) defaults: Vec<bool>,
-    /// What they stop paying to others, over everything that the banks owe to others.
+    /// What the banks stop paying to others because of the shock, over everything that they owe to others. It counts the
+    /// ones without equity too: they are no default, but whoever lent to them still collects less.
     pub(crate) unpaid_interbank_ratio: f64,
     /// The equity that each bank loses because of the others.
     pub(crate) network_loss: Vec<f64>,

@@ -7,47 +7,80 @@ use crate::spec::{LossSize, Shock, Target};
 
 /// One loss per institution, in the order of the balance sheets.
 ///
-/// Every shock is computed on the balance sheet before any of them. They add up, and nobody loses more than its external
-/// assets.
+/// Every shock is computed on the balance sheet before any of them. The ones on the same asset add up to that asset at
+/// most, and nobody loses more than its external assets.
 pub(crate) fn losses(snapshot: &InstitutionMarginSnapshot, shocks: &[Shock]) -> Vec<f64> {
     let loss = |institution: &InstitutionBalance| {
-        let all: f64 = shocks.iter().map(|shock| taken(institution, shock)).sum();
-        // The sum of an empty list is -0.0.
-        all.min(institution.external_assets) + 0.0
+        let mut taken = Taken::default();
+        for shock in shocks {
+            taken.add(institution, shock);
+        }
+        taken.total(institution)
     };
     snapshot.institutions.iter().map(loss).collect()
 }
 
-fn taken(institution: &InstitutionBalance, shock: &Shock) -> f64 {
-    let is_hit = |target: &Target| match target {
-        Target::All => true,
-        Target::Group(name) => institution.institution_group == *name,
-        Target::Institution(name) => institution.institution_id == *name,
-    };
-    match shock {
-        Shock::ExternalAssetLoss { target, size } if is_hit(target) => match size {
-            LossSize::Fraction(fraction) => fraction * institution.external_assets,
-            LossSize::Amount(amount) => *amount,
-        },
-        Shock::PrivateCreditLoss { target, fraction } if is_hit(target) => {
-            fraction * institution.private_credit
+/// What the shocks take from one institution, before any limit.
+#[derive(Default)]
+struct Taken {
+    private_credit: f64,
+    sovereign_securities: f64,
+    public_sector_loans: f64,
+    central_bank_securities: f64,
+    /// From the external assets as a whole, without saying which.
+    external_assets: f64,
+}
+
+impl Taken {
+    fn add(&mut self, institution: &InstitutionBalance, shock: &Shock) {
+        let is_hit = |target: &Target| match target {
+            Target::All => true,
+            Target::Group(name) => institution.institution_group == *name,
+            Target::Institution(name) => institution.institution_id == *name,
+        };
+        match shock {
+            Shock::ExternalAssetLoss { target, size } if is_hit(target) => {
+                self.external_assets += match size {
+                    LossSize::Fraction(fraction) => fraction * institution.external_assets,
+                    LossSize::Amount(amount) => *amount,
+                };
+            }
+            Shock::PrivateCreditLoss { target, fraction } if is_hit(target) => {
+                self.private_credit += fraction * institution.private_credit;
+            }
+            Shock::SecurityHaircut {
+                fraction,
+                include_public_sector_loans,
+            } => {
+                self.sovereign_securities += fraction * institution.sovereign_securities;
+                if *include_public_sector_loans {
+                    self.public_sector_loans += fraction * institution.public_sector_loans;
+                }
+            }
+            Shock::CentralBankHaircut { fraction } => {
+                self.central_bank_securities += fraction * institution.central_bank_securities;
+            }
+            // They miss this institution.
+            Shock::ExternalAssetLoss { .. } | Shock::PrivateCreditLoss { .. } => {}
+            // They take out cash and not value. No run gets here with one of them yet.
+            Shock::DepositWithdrawal { .. } | Shock::InterbankFundingCut { .. } => {}
         }
-        Shock::SecurityHaircut {
-            fraction,
-            include_public_sector_loans,
-        } => {
-            let loans = if *include_public_sector_loans {
-                institution.public_sector_loans
-            } else {
-                0.0
-            };
-            fraction * (institution.sovereign_securities + loans)
-        }
-        Shock::CentralBankHaircut { fraction } => fraction * institution.central_bank_securities,
-        // They miss this institution.
-        Shock::ExternalAssetLoss { .. } | Shock::PrivateCreditLoss { .. } => 0.0,
-        // They take out cash and not value. No run gets here with one of them yet.
-        Shock::DepositWithdrawal { .. } | Shock::InterbankFundingCut { .. } => 0.0,
+    }
+
+    fn total(&self, institution: &InstitutionBalance) -> f64 {
+        let all = self.private_credit.min(institution.private_credit)
+            + self
+                .sovereign_securities
+                .min(institution.sovereign_securities)
+            + self
+                .public_sector_loans
+                .min(institution.public_sector_loans)
+            + self
+                .central_bank_securities
+                .min(institution.central_bank_securities)
+            + self.external_assets;
+        // A balance sheet may say -0.0.
+        all.min(institution.external_assets) + 0.0
     }
 }
 
@@ -160,6 +193,44 @@ mod tests {
         let half = external(Target::All, LossSize::Fraction(0.5));
         // One after the other they would take 75 %.
         assert_eq!(losses(&u_and_v(), &[half.clone(), half]), [100.0, 50.0]);
+    }
+
+    #[test]
+    fn ac_007_shocks_on_one_asset_take_that_asset_at_most() {
+        let credit = |fraction| Shock::PrivateCreditLoss {
+            target: Target::All,
+            fraction,
+        };
+        let treasury = |fraction, include_public_sector_loans| Shock::SecurityHaircut {
+            fraction,
+            include_public_sector_loans,
+        };
+        let central_bank = |fraction| Shock::CentralBankHaircut { fraction };
+        // U has 100: 30 of credit, 20 of public debt, 10 of loans to the public sector and 20 of the central bank.
+        for (shocks, lost) in [
+            (vec![credit(0.5), credit(0.25)], 22.5),
+            (vec![credit(0.5), credit(0.5)], 30.0),
+            (vec![credit(0.5), credit(0.75)], 30.0),
+            (vec![treasury(0.5, false), treasury(0.75, false)], 20.0),
+            (vec![treasury(0.5, true), treasury(0.75, true)], 30.0),
+            // Each one has its own limit: 20 of the 25 of public debt, and 7.5 of the loans.
+            (vec![treasury(0.5, false), treasury(0.75, true)], 27.5),
+            (vec![central_bank(0.75), central_bank(0.75)], 20.0),
+            // What one asset has left does not cover for another.
+            (vec![credit(0.75), credit(0.75), central_bank(0.5)], 40.0),
+        ] {
+            assert_eq!(losses(&u_and_v(), &shocks)[0], lost, "{shocks:?}");
+        }
+        // A loss that does not say from which asset adds to them, up to all that it has.
+        for (amount, lost) in [(60.0, 90.0), (70.0, 100.0), (71.0, 100.0)] {
+            let target = Target::Institution("U".into());
+            let shocks = [
+                credit(0.75),
+                credit(0.75),
+                external(target, LossSize::Amount(amount)),
+            ];
+            assert_eq!(losses(&u_and_v(), &shocks), [lost, 20.0]);
+        }
     }
 
     #[test]

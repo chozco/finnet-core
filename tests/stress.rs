@@ -9,7 +9,8 @@ use finnet_core::ensemble::Band;
 use finnet_core::reconstruct::ReconstructionError;
 use finnet_core::spec::StressSpec;
 use finnet_core::stress::{
-    Channel, ChannelError, Flag, NetworkFailure, StressError, StressRun, StressSummary,
+    Channel, ChannelError, Flag, GroupSummary, NetworkFailure, StressError, StressRun,
+    StressSummary,
 };
 use serde_json::{json, Value};
 
@@ -432,25 +433,49 @@ fn ec_007_the_dense_method_gives_a_point() {
 }
 
 #[test]
-fn ec_002_ec_008_a_group_without_equity_is_still_there() {
+fn ec_008_a_group_without_equity_is_counted_with_others() {
+    // Three banks without equity, three that nobody hits, and the chain.
     let mut banks = chain();
     banks.extend((0..3).map(|_| bank("Apart", 10.0, 12.0, 0.0, 0.0)));
-    let summary = run(banks.clone(), &run_of(everybody_loses(0.5))).unwrap();
-    let apart = &summary.groups[0];
+    banks.extend((0..4).map(|_| bank("Safe", 10.0, 8.0, 0.0, 0.0)));
+    let summary = run(banks, &run_of(json!([loss_of("B1", 4.0)]))).unwrap();
+    let [safe, others] = summary.groups.as_slice() else {
+        panic!("{:?}", summary.groups)
+    };
     assert_eq!(
-        (apart.institution_group.as_str(), apart.institutions),
-        ("Apart", 3)
+        (safe.institution_group.as_str(), safe.institutions),
+        ("Safe", 4)
     );
-    assert_eq!(apart.initial_loss_ratio, 0.0);
+    assert_eq!(safe.initial_loss_ratio, 0.0);
+    // The three without equity are counted, and add neither losses nor equity.
     assert_eq!(
-        (apart.debtrank_ratio, apart.defaults),
-        (point(0.0), point(0.0))
+        (others.institution_group.as_str(), others.institutions),
+        ("Otros", 6)
     );
+    assert!((others.initial_loss_ratio - 4.0 / 22.0).abs() < 1e-12);
+    assert_point(others.debtrank_ratio, 17.0 / 22.0);
+    assert_eq!(others.defaults, point(0.0));
     assert_eq!(summary.direct.insolvent_before_shock, 3);
-    // And when it is the whole system.
-    let summary = run(banks.split_off(3), &run_of(everybody_loses(0.5))).unwrap();
+}
+
+#[test]
+fn ec_002_a_system_without_equity_loses_nothing() {
+    let banks = vec![bank("Apart", 10.0, 12.0, 0.0, 0.0); 3];
+    let summary = run(banks, &run_of(everybody_loses(0.5))).unwrap();
     assert_eq!(summary.direct.initial_loss_ratio, 0.0);
     assert_eq!(summary.contagion.debtrank_ratio, point(0.0));
+    let [others] = summary.groups.as_slice() else {
+        panic!("{:?}", summary.groups)
+    };
+    assert_eq!(
+        (others.institution_group.as_str(), others.institutions),
+        ("Otros", 3)
+    );
+    assert_eq!(others.initial_loss_ratio, 0.0);
+    assert_eq!(
+        (others.debtrank_ratio, others.defaults),
+        (point(0.0), point(0.0))
+    );
 }
 
 // ---- SC-002: random balance sheets
@@ -503,6 +528,19 @@ mod properties {
         )
     }
 
+    /// How many had equity in this group of the summary. A name that is not there is part of `Otros`.
+    fn banks_with_equity(
+        banks: &[InstitutionBalance],
+        groups: &[GroupSummary],
+        name: &str,
+    ) -> usize {
+        let is_there = |bank: &str| groups.iter().any(|g| g.institution_group == bank);
+        let is_in = |bank: &str| bank == name || (name == "Otros" && !is_there(bank));
+        let all = snapshot(banks.to_vec()).institutions;
+        let of_the_group = all.iter().filter(|b| is_in(&b.institution_group));
+        of_the_group.filter(|b| b.equity > 0.0).count()
+    }
+
     fn config() -> ProptestConfig {
         let regressions = "tests/stress.proptest-regressions";
         ProptestConfig {
@@ -533,6 +571,10 @@ mod properties {
             prop_assert!(direct.initial_loss_ratio + contagion.debtrank_ratio.p97_5 <= 1.0 + 1e-12);
             let institutions: usize = summary.groups.iter().map(|group| group.institutions).sum();
             prop_assert_eq!(institutions, banks.len());
+            for group in &summary.groups {
+                let with_equity = banks_with_equity(&banks, &summary.groups, &group.institution_group);
+                prop_assert!(with_equity >= 3 || summary.groups.len() == 1, "{group:?}");
+            }
             let defaults: f64 = summary.groups.iter().map(|group| group.defaults.median).sum();
             prop_assert!(summary.groups.len() > 1 || defaults == contagion.defaults.median);
             for band in [contagion.debtrank_ratio, contagion.unpaid_interbank_ratio] {

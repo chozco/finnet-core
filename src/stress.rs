@@ -144,7 +144,9 @@ impl StressRun {
         Ok(Self {
             sampler: NetworkSampler::new(&margins, settings)?,
             banks: Banks::new(snapshot, &losses, spec.other_liabilities_rank),
-            groups: join_small(institutions.map(|i| i.institution_group.as_str())),
+            groups: join_small(
+                institutions.map(|i| (i.institution_group.as_str(), i.equity > 0.0)),
+            ),
             // If nobody borrowed, any loan is a gap.
             has_wide_gap: (lent - borrowed).abs() > WIDE_GAP * borrowed,
             limits: Limits {
