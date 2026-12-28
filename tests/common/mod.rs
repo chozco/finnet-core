@@ -59,7 +59,7 @@ fn uneven_amount() -> impl Strategy<Value = u64> {
 }
 
 /// Banks of very different sizes: as they come, with both sides equal except for a few units, or with each bank owed what
-/// the one before owes, so that some of them close among themselves to the last unit.
+/// the one before owes, so that some of them close among themselves to the last unit or almost.
 pub fn uneven_totals(most_banks: usize) -> impl Strategy<Value = Totals> {
     let side = || prop::collection::vec(uneven_amount(), 2..=most_banks);
     let any = || {
@@ -76,9 +76,10 @@ pub fn uneven_totals(most_banks: usize) -> impl Strategy<Value = Totals> {
         lent.push(borrowed.saturating_sub(given) + extra);
         (owed, lent)
     });
-    let in_groups = side().prop_map(|owed| {
+    let in_groups = (side(), 0..6_u64).prop_map(|(mut owed, extra)| {
         let mut lent = owed.clone();
         lent.rotate_right(1);
+        owed[0] += extra;
         (owed, lent)
     });
     prop_oneof![any(), almost_equal, in_groups]

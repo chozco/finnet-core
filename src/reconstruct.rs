@@ -13,6 +13,9 @@ pub const MAX_TOLERANCE: f64 = 1e-6;
 /// An error that is always accepted, as a share of the network's total. Below it, an amount is only rounding.
 pub const MARGIN_FLOOR: f64 = 1e-12;
 
+/// What is left of an amount after subtracting, as a share of the total, when it is only rounding.
+pub(crate) const CRUMB: f64 = 1e-14;
+
 /// Which of the two lists of totals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarginSide {
@@ -226,23 +229,29 @@ impl Problem {
     /// For a network with few links: what is below the floor is not placed, neither a bank nor the gap between both sides.
     /// Rounding alone would create an external node that nobody can serve.
     ///
-    /// A bank with almost the whole market may need what those amounts leave room for. Then all of them are placed.
+    /// A bank with almost the whole market may need what those amounts leave room for. Then only what the draw takes for
+    /// rounding stays out.
     pub(crate) fn for_a_sparse_network(margins: &Margins) -> Self {
-        let mut problem = Self::with_external_node(margins);
-        problem.smallest_placed = problem.floor();
-        let external = margins.owed.len();
-        (problem.owed[external], problem.lent[external]) = (0.0, 0.0);
-        let (borrowed, lent) = problem.placed_sums();
-        problem.owed[external] = problem.placed((lent - borrowed).max(0.0));
-        problem.lent[external] = problem.placed((borrowed - lent).max(0.0));
-
+        let problem = Self::placing_from(margins, MARGIN_FLOOR);
         let (borrowed, lent) = problem.placed_sums();
         let node = problem.largest_node();
         if problem.placed(problem.owed[node]) + problem.placed(problem.lent[node])
             > borrowed.max(lent)
         {
-            return Self::with_external_node(margins);
+            return Self::placing_from(margins, 2.0 * CRUMB);
         }
+        problem
+    }
+
+    /// Leaves out the amounts below `smallest`, a share of the total, and gives the external node the gap between the rest.
+    fn placing_from(margins: &Margins, smallest: f64) -> Self {
+        let mut problem = Self::with_external_node(margins);
+        problem.smallest_placed = smallest * problem.total;
+        let external = margins.owed.len();
+        (problem.owed[external], problem.lent[external]) = (0.0, 0.0);
+        let (borrowed, lent) = problem.placed_sums();
+        problem.owed[external] = problem.placed((lent - borrowed).max(0.0));
+        problem.lent[external] = problem.placed((borrowed - lent).max(0.0));
         problem
     }
 
@@ -265,7 +274,7 @@ impl Problem {
         self.active_banks().count()
     }
 
-    fn active_banks(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn active_banks(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.owed.len() - 1)
             .filter(|i| self.is_active(self.owed[*i]) || self.is_active(self.lent[*i]))
     }

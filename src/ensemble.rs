@@ -24,14 +24,16 @@ pub enum NetworkMethod {
     /// 1 of the pairs of active banks. The links with the external node do not count, and every other one carries something.
     ///
     /// With 0 there are only the first ones. They are few, at most one per debtor and one per creditor, and not the fewest
-    /// that there could be. If the totals allow no network with the exact number, it has the closest one below.
+    /// that there could be. If no draw reaches the exact number, because the totals do not allow
+    /// it or, seldom, by chance, it has the closest one below.
     Sparse { target_density: f64 },
     /// Every debtor owes every creditor. There is only one, so the set has to be of 1.
     Dense,
 }
 
-/// The most networks that a set can have. No computer keeps the results of so many: it only rules out a mistaken number.
-pub const MAX_ENSEMBLE_SIZE: usize = u32::MAX as usize;
+/// The most networks that a set can have. Their figures take about 100 MB, and running out of memory would end the process
+/// without an error.
+pub const MAX_ENSEMBLE_SIZE: usize = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkSettings {
@@ -108,7 +110,10 @@ impl NetworkSampler {
                 let problem = Problem::for_a_sparse_network(margins);
                 let possible = pairs(problem.active_institutions());
                 let target = (target_density * possible as f64).round() as usize;
-                match problem.at_the_limit(settings.tolerance)? {
+                // Whether there is a network is decided as in the dense one, with every amount in.
+                let whole =
+                    Problem::with_external_node(margins).at_the_limit(settings.tolerance)?;
+                match problem.at_the_limit(settings.tolerance).unwrap_or(whole) {
                     Some(mut network) => {
                         network.shape.at_minimum_density = network.shape.links > target;
                         Source::OnlyOne(network)

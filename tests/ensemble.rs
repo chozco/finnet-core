@@ -108,7 +108,12 @@ fn ac_008_rows_and_columns_add_up() {
 fn ac_009_the_target_is_rounded_to_the_nearest_link() {
     let (owed, lent) = thirty_banks();
     // 0.1 of 870 is 87. Less than half a link goes down, half or more goes up.
-    for (target_density, links) in [(87.4 / 870.0, 87), (87.5 / 870.0, 88), (87.6 / 870.0, 88)] {
+    for (target_density, links) in [
+        (86.5 / 870.0, 87),
+        (87.4 / 870.0, 87),
+        (87.5 / 870.0, 88),
+        (87.6 / 870.0, 88),
+    ] {
         let sampler = sampler(&owed, &lent, sparse(target_density, 1)).unwrap();
         assert_eq!(sampler.network(0).unwrap().shape.links, links);
     }
@@ -177,6 +182,22 @@ fn ac_011_a_bank_above_the_limit_by_less_than_the_floor_is_accepted() {
 }
 
 #[test]
+fn ac_011_the_dense_network_decides_what_is_possible() {
+    // Bank 1 exceeds the total by a hair less than the floor. Leaving out the last amount, 1e-16 of the total, is enough to
+    // make it a hair more.
+    let owed = [
+        1136.0000000000312,
+        1.8540518111764053e-9,
+        5.663768284455131e-13,
+    ];
+    let lent = [0.0, 1136.0000000011673, 0.0];
+    let margins = Margins::new(owed.to_vec(), lent.to_vec()).unwrap();
+    assert!(reconstruct_dense(&margins, TOLERANCE, 1).is_ok());
+    let sampler = sampler(&owed, &lent, sparse(0.04, 1)).unwrap();
+    assert_meets(&sampler.network(0).unwrap(), &owed, &lent);
+}
+
+#[test]
 fn ac_011_a_bank_that_needs_those_below_the_floor_has_them() {
     // Bank 3 is at the limit, and the floor is 98.2. Without the 82 and the 66, nobody could owe it its 99.
     let owed = [0.0, 0.0, 0.0, 98_159_553_742_665.0];
@@ -224,7 +245,78 @@ fn ac_012_no_replica_fails_with_banks_of_very_different_sizes() {
             0.4,
         ),
     ];
-    for (owed, lent, target_density) in markets {
+    // Groups that close except for 2 units, joined by a link of 3e-14 of the total.
+    let almost_closed: (&[f64], &[f64], f64) = (
+        &[
+            62_159_352_905_469.0,
+            19_766_050_454.0,
+            171.0,
+            149.0,
+            39.0,
+            6_663_019_023_909.0,
+            2.0,
+        ],
+        &[
+            19_766_050_452.0,
+            62_159_352_905_469.0,
+            149.0,
+            39.0,
+            171.0,
+            2.0,
+            6_663_019_023_909.0,
+        ],
+        0.04,
+    );
+    // Groups joined by links of 1e-14 of the total, that can only carry rounding.
+    let rounding: (&[f64], &[f64], f64) = (
+        &[
+            211_733_159_935.0,
+            0.0,
+            48_908.0,
+            37_907.16056537358,
+            37_603.0,
+            521_284_008_646.0,
+            2_572_275_383_685.0,
+            53.015294362714634,
+            0.013658439588358703,
+        ],
+        &[
+            53.0,
+            211_733_159_935.0,
+            0.0,
+            48_908.0,
+            37_907.0,
+            37_603.031149126444,
+            521_284_008_646.0,
+            2_572_275_383_685.0,
+            0.0,
+        ],
+        0.47,
+    );
+    // A bank at the limit, and others with less than what the draw takes for rounding.
+    let crumbs: (&[f64], &[f64], f64) = (
+        &[
+            13_715_276_034_663.0,
+            0.0,
+            11_364.259457127126,
+            3.1586063751216464,
+            0.0,
+            9.838360577334074,
+            8.896859085845634,
+        ],
+        &[
+            11_365.437159458188,
+            0.043398821924989076,
+            13_715_276_034_661.78,
+            0.0,
+            0.0,
+            9.104857004616063,
+            0.0,
+        ],
+        0.04,
+    );
+    for (owed, lent, target_density) in markets.into_iter().chain([almost_closed, crumbs, rounding])
+    {
         let settings = sparse(target_density, 2_000);
         let max_iterations = 200;
         let settings = NetworkSettings {
@@ -279,15 +371,28 @@ fn ac_009_three_equal_banks_have_three_links_or_six() {
 }
 
 #[test]
-fn ac_009_the_number_is_exact_whenever_the_totals_allow_it() {
+fn ac_009_without_the_exact_number_it_is_the_closest_below() {
+    // These totals allow 3, 4 or 6 links. A draw that asks for 5 ends in 3 or in 4.
+    let sampler = sampler(&[2.0, 1.0, 1.0], &[1.0, 2.0, 1.0], sparse(5.0 / 6.0, 200)).unwrap();
+    for links in sampler.run(|_, network| network.shape.links) {
+        assert_eq!(links, Ok(4));
+    }
+}
+
+#[test]
+fn ac_009_a_draw_that_ends_short_starts_again() {
     // Trying every set of links finds one with this number. A single draw ends one link short in part of the replicas.
-    let markets: [(&[f64], &[f64], usize); 3] = [
+    let markets: [(&[f64], &[f64], usize); 4] = [
         (&[3.0; 4], &[3.0; 4], 9),
         (&[1.0, 0.0, 5.0, 5.0], &[5.0, 1.0, 0.0, 5.0], 4),
         (&[2.0, 5.0, 5.0, 4.0], &[4.0, 2.0, 5.0, 5.0], 5),
+        // One draw of every hundred reaches it.
+        (&[3.0, 98.0, 7_422.0], &[7_422.0, 3.0, 98.0], 5),
     ];
     for (owed, lent, links) in markets {
-        let sampler = sampler(owed, lent, sparse(links as f64 / 12.0, 1_000)).unwrap();
+        let pairs = owed.len() * (owed.len() - 1);
+        let settings = sparse(links as f64 / pairs as f64, 1_000);
+        let sampler = sampler(owed, lent, settings).unwrap();
         for shape in sampler.run(|_, network| network.shape.clone()) {
             let shape = shape.unwrap();
             assert!(shape.links >= links, "{} of {links}, {owed:?}", shape.links);
@@ -373,10 +478,11 @@ fn ec_006_a_set_of_zero_is_an_error() {
 }
 
 #[test]
-fn ec_006_a_set_that_no_computer_could_hold_is_an_error() {
+fn ec_006_a_set_that_would_run_out_of_memory_is_an_error() {
+    assert_eq!(MAX_ENSEMBLE_SIZE, 1_000_000);
     let largest = sparse(0.04, MAX_ENSEMBLE_SIZE);
     assert!(sampler(&[1.0, 0.0], &[0.0, 1.0], largest).is_ok());
-    for ensemble_size in [MAX_ENSEMBLE_SIZE + 1, 1 << 62, usize::MAX] {
+    for ensemble_size in [MAX_ENSEMBLE_SIZE + 1, 4_294_967_295, usize::MAX] {
         assert_eq!(rejected(sparse(0.04, ensemble_size)), "ensemble_size");
     }
 }

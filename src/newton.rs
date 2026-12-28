@@ -9,7 +9,14 @@ use crate::reconstruct::MARGIN_FLOOR;
 const FIRST_ROUNDS: usize = 5;
 /// How much of the fall that the slope promises has to happen for a step to be accepted.
 const ACCEPTED_FALL: f64 = 1e-4;
+/// Of the longest step that is tried.
 const SHORTEST_STEP: f64 = 1e-10;
+/// The most that the first try changes an exponent. A larger one overflows, or halves dozens of times for nothing.
+const LARGEST_CHANGE: f64 = 20.0;
+
+/// What every node lets through to the ground, as a share of the total. Two groups of nodes may be joined by a link of that
+/// size: what one has left over from rounding goes to the ground, and not through the link at any price.
+const GROUND: f64 = 1e-15;
 
 /// The totals of rows and columns as a share of the network's, and the weight of each link, by rows: 0 where there is none.
 pub(crate) struct Totals<'a> {
@@ -127,11 +134,21 @@ impl Totals<'_> {
     }
 
     /// Halves the step until the function that is minimized falls enough. It computes the change of the function: two values
-    /// that differ in the 16th digit cannot be subtracted. `None` if no step makes it fall: the next ones would not either.
+    /// that differ in the 16th digit cannot be subtracted. `None` if no step makes it fall.
     fn step_length(&self, amounts: &[f64], gaps: &[f64], step: &[f64]) -> Option<f64> {
         let slope: f64 = gaps.iter().zip(step).map(|(gap, step)| gap * step).sum();
-        let mut length = 1.0;
-        while length >= SHORTEST_STEP {
+        let changes = (0..amounts.len()).filter(|link| amounts[*link] > 0.0);
+        let largest = changes
+            .map(|link| self.at(step, link).abs())
+            .fold(0.0, f64::max);
+        let longest = if largest > LARGEST_CHANGE {
+            LARGEST_CHANGE / largest
+        } else {
+            1.0
+        };
+        let mut length = longest;
+        // With an infinite change the length is 0, and there is no step.
+        while length > longest * SHORTEST_STEP {
             let bend: f64 = amounts
                 .iter()
                 .enumerate()
@@ -163,17 +180,19 @@ fn with_sign(list: &[f64], is_changed: impl Fn(usize) -> bool) -> Vec<f64> {
 
 /// The potential of each node of an electrical network, given the current that enters each one.
 ///
-/// It takes out one node at a time and joins its neighbours with what the node carried between them. Conductances are only
-/// added, never subtracted, so no digits are lost. A node with nothing left to join is the reference of its group: 0.
+/// It takes out one node at a time and joins its neighbours, and the ground, with what the node carried between them.
+/// Conductances are only added, never subtracted, so no digits are lost.
 fn potentials(mut conductances: Vec<f64>, mut currents: Vec<f64>) -> Vec<f64> {
     let nodes = currents.len();
+    let mut to_ground = vec![GROUND; nodes];
     let mut leaving = vec![0.0; nodes];
     for k in 0..nodes {
         let neighbours = conductances[k * nodes..(k + 1) * nodes].to_vec();
-        leaving[k] = neighbours[k + 1..].iter().sum();
+        leaving[k] = to_ground[k] + neighbours[k + 1..].iter().sum::<f64>();
         for i in (k + 1..nodes).filter(|i| neighbours[*i] > 0.0) {
             let share = neighbours[i] / leaving[k];
             currents[i] += share * currents[k];
+            to_ground[i] += share * to_ground[k];
             for j in (k + 1..nodes).filter(|j| *j != i) {
                 conductances[i * nodes + j] += share * neighbours[j];
             }
@@ -181,15 +200,11 @@ fn potentials(mut conductances: Vec<f64>, mut currents: Vec<f64>) -> Vec<f64> {
     }
     let mut potentials = currents;
     for k in (0..nodes).rev() {
-        potentials[k] = if leaving[k] > 0.0 {
-            let later = k + 1..nodes;
-            let from_others: f64 = later
-                .map(|j| conductances[k * nodes + j] * potentials[j])
-                .sum();
-            (potentials[k] + from_others) / leaving[k]
-        } else {
-            0.0
-        };
+        let later = k + 1..nodes;
+        let from_others: f64 = later
+            .map(|j| conductances[k * nodes + j] * potentials[j])
+            .sum();
+        potentials[k] = (potentials[k] + from_others) / leaving[k];
     }
     potentials
 }
@@ -322,10 +337,9 @@ mod tests {
     fn the_potentials_of_a_chain_are_those_of_ohms_law() {
         // Three nodes in a row with conductances 2 and 4, and a current of 8 from the first to the last.
         let conductances = vec![0.0, 2.0, 0.0, 2.0, 0.0, 4.0, 0.0, 4.0, 0.0];
-        assert_eq!(
-            potentials(conductances, vec![8.0, 0.0, -8.0]),
-            [6.0, 2.0, 0.0]
-        );
+        let potentials = potentials(conductances, vec![8.0, 0.0, -8.0]);
+        assert!((potentials[0] - potentials[1] - 4.0).abs() < 1e-12);
+        assert!((potentials[1] - potentials[2] - 2.0).abs() < 1e-12);
     }
 
     #[test]
@@ -336,6 +350,22 @@ mod tests {
             let ratio = above_the_tangent(z) / series;
             assert!((ratio - 1.0).abs() < 1e-5, "{z}: {ratio}");
         }
+    }
+
+    #[test]
+    fn a_step_of_any_length_ends_in_one_that_can_be_measured() {
+        // Two totals that differ by a hair ask for a step of 10^14 times the amount.
+        let totals = Totals {
+            rows: &[1.0],
+            columns: &[1.0],
+            weights: &[1.0],
+        };
+        let length = totals
+            .step_length(&[1.0], &[-2.0, 0.0], &[1e14, 0.0])
+            .unwrap();
+        assert!((1.0..=20.0).contains(&(length * 1e14)), "{length}");
+        let infinite = totals.step_length(&[1.0], &[-2.0, 0.0], &[f64::INFINITY, 0.0]);
+        assert_eq!(infinite, None);
     }
 
     #[test]

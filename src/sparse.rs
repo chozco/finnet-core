@@ -6,12 +6,11 @@
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 
-use crate::reconstruct::Problem;
+use crate::reconstruct::{Problem, CRUMB};
 
-/// What is left of an amount after subtracting, as a share of the total, when it is only rounding.
-const CRUMB: f64 = 1e-14;
-/// How many times a network is drawn, at most, to reach the exact number of links.
-const DRAWS: usize = 100;
+/// How much is tried, at most, to reach the exact number of links: each draw counts as one, and so does each pair that it
+/// tries to add. A few banks get thousands of draws, and many banks a few long ones.
+const MOST_TRIES: usize = 5_000;
 
 /// The nodes that have something to place, and how much, as a share of the total. A link is a position in a matrix of
 /// debtors by creditors.
@@ -26,13 +25,16 @@ pub(crate) struct Draw {
     pub(crate) weights: Vec<f64>,
     /// The row and the column of each bank that is on both sides.
     on_both_sides: Vec<(usize, usize)>,
-    external: usize,
+    /// Whether each node is an active bank. The external node is not one, nor a bank below the floor.
+    is_bank: Vec<bool>,
 }
 
 /// The links of one network.
 pub(crate) struct Links {
     pub(crate) exists: Vec<bool>,
     between_banks: usize,
+    /// One for the draw, and one for each pair that it tried to add.
+    tries: usize,
     /// The allocation alone already had more links between banks than the target.
     pub(crate) at_minimum_density: bool,
 }
@@ -75,6 +77,10 @@ impl Draw {
                 Some((row, column))
             })
             .collect();
+        let mut is_bank = vec![false; problem.owed.len()];
+        for bank in problem.active_banks() {
+            is_bank[bank] = true;
+        }
         Self {
             debtors,
             creditors,
@@ -82,7 +88,7 @@ impl Draw {
             lent,
             weights,
             on_both_sides,
-            external: problem.owed.len() - 1,
+            is_bank,
         }
     }
 
@@ -95,15 +101,15 @@ impl Draw {
     /// Draws a network with `target` links between banks, or with those of the allocation if they are more.
     ///
     /// When some banks close among themselves, a draw can end short of the target although another one would reach it. It then
-    /// starts again, up to [`DRAWS`] times. If none gets there, it is the one that came closest: the totals of three equal
-    /// banks allow 3 links or 6, and never 4.
+    /// starts again, up to [`MOST_TRIES`]. If none gets there, it is the one that came closest: the totals of three
+    /// equal banks allow 3 links or 6, and never 4.
     pub(crate) fn links(&self, target: usize, rng: &mut ChaCha8Rng) -> Links {
         let mut best = self.draw_once(target, rng);
-        for _ in 1..DRAWS {
-            if best.between_banks >= target.min(self.pairs_of_banks()) {
-                break;
-            }
+        let reachable = target.min(self.count(|link| self.weights[link] > 0.0));
+        let mut tries = best.tries;
+        while best.between_banks < reachable && tries < MOST_TRIES {
             let other = self.draw_once(target, rng);
+            tries += other.tries;
             if (best.between_banks..=target).contains(&other.between_banks) {
                 best = other;
             }
@@ -121,6 +127,7 @@ impl Draw {
             between_banks: self.count(|link| exists[link]),
             exists,
             at_minimum_density: false,
+            tries: 1,
         };
         links.at_minimum_density = links.between_banks > target;
         self.add_links(&mut links, target, rng);
@@ -129,7 +136,7 @@ impl Draw {
 
     fn is_between_banks(&self, link: usize) -> bool {
         let (debtor, creditor) = self.nodes(link);
-        debtor != self.external && creditor != self.external
+        self.is_bank[debtor] && self.is_bank[creditor]
     }
 
     /// How many links between banks are counted.
@@ -137,10 +144,6 @@ impl Draw {
         (0..self.weights.len())
             .filter(|link| is_counted(*link) && self.is_between_banks(*link))
             .count()
-    }
-
-    fn pairs_of_banks(&self) -> usize {
-        self.count(|link| self.weights[link] > 0.0)
     }
 
     /// Hands out every total, one random pair at a time and as much as possible to each pair.
@@ -219,11 +222,14 @@ impl Draw {
         let mut groups = Groups::new(&links.exists, self.owed.len(), self.lent.len());
         let mut waiting: Vec<usize> = Vec::new();
         let is_bank = |link: &usize| self.is_between_banks(*link);
+        let mut open_between_banks = self.count(|link| open[link] > 0.0);
         while links.between_banks < target
-            && (self.count(|link| open[link] > 0.0) > 0 || waiting.iter().any(is_bank))
+            && (open_between_banks > 0 || waiting.iter().any(is_bank))
         {
             let Some(link) = pick(&open, rng) else { break };
+            links.tries += 1;
             open[link] = 0.0;
+            open_between_banks -= usize::from(is_bank(&link));
             let (from, to) = groups.ends(link);
             if from == to {
                 links.exists[link] = true;
@@ -232,9 +238,12 @@ impl Draw {
             }
             waiting.push(link);
             let cycle = groups.cycle(&waiting, from, to);
+            if !cycle[from] {
+                continue;
+            }
             let (joined, rest): (Vec<usize>, Vec<usize>) = waiting.iter().partition(|link| {
                 let (from, to) = groups.ends(**link);
-                cycle.contains(&from) && cycle.contains(&to)
+                cycle[from] && cycle[to]
             });
             let reached = links.between_banks + joined.iter().filter(|link| is_bank(link)).count();
             if reached > target {
@@ -247,7 +256,7 @@ impl Draw {
             }
             links.between_banks = reached;
             waiting = rest;
-            groups.join(&cycle);
+            groups.join(from, |group| cycle[group]);
         }
     }
 }
@@ -272,7 +281,7 @@ impl Groups {
         };
         for link in (0..exists.len()).filter(|link| exists[*link]) {
             let (from, to) = groups.ends(link);
-            groups.join(&[from, to]);
+            groups.join(from, |group| group == to);
         }
         groups
     }
@@ -283,35 +292,41 @@ impl Groups {
         (self.of[link / columns], self.of[self.rows + link % columns])
     }
 
-    /// The groups on some way from `to` back to `from` through `links`. None if there is no way.
-    fn cycle(&self, links: &[usize], from: usize, to: usize) -> Vec<usize> {
-        let ends: Vec<(usize, usize)> = links.iter().map(|link| self.ends(*link)).collect();
-        let after = reached(to, &ends);
-        let backwards: Vec<(usize, usize)> = ends.iter().map(|(a, b)| (*b, *a)).collect();
-        let before = reached(from, &backwards);
-        after.into_iter().filter(|g| before.contains(g)).collect()
+    /// Which groups are on some way from `to` back to `from` through `links`. None if there is no way.
+    fn cycle(&self, links: &[usize], from: usize, to: usize) -> Vec<bool> {
+        let ways: Vec<(usize, usize)> = links.iter().map(|link| self.ends(*link)).collect();
+        let after = reached(to, self.of.len(), || ways.iter().copied());
+        let before = reached(from, self.of.len(), || ways.iter().map(|(a, b)| (*b, *a)));
+        after.iter().zip(before).map(|(a, b)| *a && b).collect()
     }
 
-    fn join(&mut self, groups: &[usize]) {
-        for group in self.of.iter_mut().filter(|group| groups.contains(group)) {
-            *group = groups[0];
+    /// Turns the groups of `is_joined` into `first`.
+    fn join(&mut self, first: usize, is_joined: impl Fn(usize) -> bool) {
+        for group in self.of.iter_mut().filter(|group| is_joined(**group)) {
+            *group = first;
         }
     }
 }
 
-/// Where one gets from `start`, itself included.
-fn reached(start: usize, steps: &[(usize, usize)]) -> Vec<usize> {
-    let mut reached = vec![start];
-    let mut next = 0;
-    while next < reached.len() {
-        for (from, to) in steps {
-            if *from == reached[next] && !reached.contains(to) {
-                reached.push(*to);
+/// Which of the `groups` one gets to from `start`, itself included. It goes over the ways until none leads to a new one.
+fn reached<I: Iterator<Item = (usize, usize)>>(
+    start: usize,
+    groups: usize,
+    ways: impl Fn() -> I,
+) -> Vec<bool> {
+    let mut is_reached = vec![false; groups];
+    is_reached[start] = true;
+    let mut is_done = false;
+    while !is_done {
+        is_done = true;
+        for (from, to) in ways() {
+            if is_reached[from] && !is_reached[to] {
+                is_reached[to] = true;
+                is_done = false;
             }
         }
-        next += 1;
     }
-    reached
+    is_reached
 }
 
 /// A position, with probability proportional to its weight. `None` if every weight is 0.
@@ -374,7 +389,7 @@ mod tests {
         (0..exists.len())
             .filter(|link| exists[*link])
             .map(|link| draw.nodes(link))
-            .filter(|(debtor, creditor)| *debtor != draw.external && *creditor != draw.external)
+            .filter(|(debtor, creditor)| draw.is_bank[*debtor] && draw.is_bank[*creditor])
             .count()
     }
 
@@ -518,6 +533,53 @@ mod tests {
     }
 
     #[test]
+    fn an_impossible_number_of_links_does_not_try_every_pair_a_hundred_times() {
+        // 40 equal banks can have 40 links or 42, and not 41. Each draw tries the 1,520 pairs left.
+        let equal = draw(&[5.0; 40], &[5.0; 40]);
+        let one = equal.draw_once(41, &mut replica_rng(1, 0));
+        assert_eq!((one.between_banks, one.tries), (40, 1_521));
+        let links = equal.links(41, &mut replica_rng(1, 0));
+        assert_eq!(links.between_banks, 40);
+        // The generator tells how many draws there were: the next number is the one after the fourth.
+        let (mut used, mut four) = (replica_rng(1, 0), replica_rng(1, 0));
+        equal.links(41, &mut used);
+        (0..4).for_each(|_| drop(equal.draw_once(41, &mut four)));
+        assert_eq!(used.get_word_pos(), four.get_word_pos());
+    }
+
+    #[test]
+    fn groups_that_closed_a_cycle_are_one() {
+        // Four equal banks: every pair ends up in, in one draw. If the groups did not join, some would wait forever.
+        let equal = draw(&[5.0; 4], &[5.0; 4]);
+        for replica in 0..100 {
+            let links = equal.draw_once(12, &mut replica_rng(1, replica));
+            assert_eq!(links.between_banks, 12);
+        }
+    }
+
+    #[test]
+    fn a_bank_below_the_floor_is_not_a_bank_of_the_target() {
+        // Bank 1 is at the limit, so the ones below the floor take part. Between the two others there are 2 pairs.
+        let draw = draw(
+            &[0.0, 8.0, 97.9999999690745, 1.034897243932048e-10, 0.0],
+            &[
+                0.0,
+                98.0,
+                7.999999999983245,
+                8.002119420097679e-11,
+                7.738080605083686e-11,
+            ],
+        );
+        assert_eq!(draw.is_bank, [false, true, true, false, false, false]);
+        assert!(draw.creditors.len() > 2);
+        for replica in 0..100 {
+            let links = draw.links(2, &mut replica_rng(1, replica));
+            assert_eq!(links.between_banks, 2);
+            assert!(!links.at_minimum_density);
+        }
+    }
+
+    #[test]
     fn a_link_between_groups_waits_for_a_cycle() {
         // Three groups: 0 has row 0 and column 0, and so on. A link is row * 3 + column.
         let exists = [true, false, false, false, true, false, false, false, true];
@@ -527,7 +589,7 @@ mod tests {
         let cycle = |links: &[usize]| {
             let (from, to) = groups.ends(links[links.len() - 1]);
             let cycle = groups.cycle(links, from, to);
-            [zero, one, two].map(|group| cycle.contains(&group))
+            [zero, one, two].map(|group| cycle[group])
         };
         assert_eq!(cycle(&[1]), [false; 3]);
         assert_eq!(cycle(&[1, 5]), [false; 3]);
@@ -537,7 +599,7 @@ mod tests {
             [true, true, false],
             "2 owes nothing back"
         );
-        groups.join(&[zero, one]);
+        groups.join(zero, |group| group == one);
         assert_eq!(groups.ends(1), (zero, zero));
         assert_eq!(groups.ends(5), (zero, two));
     }
@@ -581,6 +643,7 @@ mod tests {
                 between_banks: 4,
                 exists: exists.to_vec(),
                 at_minimum_density: false,
+                tries: 0,
             };
             draw.add_links(&mut links, 5, rng);
             links.exists[3]
