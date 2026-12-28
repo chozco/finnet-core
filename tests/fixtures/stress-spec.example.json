@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.1",
+  "snapshot_date": "2026-10-31",
+  "seed": 42,
+  "ensemble_size": 1000,
+  "network": {
+    "method": "sparse",
+    "target_density": 0.04
+  },
+  "other_liabilities_rank": "pari_passu",
+  "shocks": [
+    {
+      "type": "external_asset_loss",
+      "target": {
+        "scope": "institution",
+        "institution_id": "B1"
+      },
+      "amount": 4.0
+    }
+  ],
+  "price_impact": null,
+  "exercise_central_bank_puts": null,
+  "tolerance": 1e-09,
+  "max_iterations": 10000
+}

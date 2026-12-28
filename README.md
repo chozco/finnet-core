@@ -6,11 +6,11 @@ Deterministic Rust engine for systemic risk analysis, partial-data interbank net
 
 ## Scope
 
-- **`graph`**: Directed weighted obligation graphs $G = (V, E, L)$ and balance-sheet invariants.
 - **`reconstruct`**: The dense network that meets every institution's totals (RAS / Maximum Entropy), returned with its measured error: each institution is judged by its own totals. A network that cannot exist, or that did not reach its totals, is an error that says why. The difference between what was borrowed and lent goes to an explicit external node.
 - **`ensemble`**: Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same machine.
-- **`contagion`**: Eisenberg-Noe (2001) simultaneous clearing vector $p^*$ with senior deposit priority, and Battiston et al. (2012) continuous pre-default DebtRank propagation.
-- **`contracts`** and **`snapshot`**: `InstitutionMarginSnapshot` 1.1, the balance sheets of a system on one date, read from JSON and validated; and the first `StressSpec` and `ContagionOutcome` types.
+- **`stress`**: A run on every network of the ensemble. Each bank gets one loss from the shocks. Eisenberg-Noe (2001) clearing, with deposits first, says who stops paying; DebtRank as of Bardoscia et al. (2015) says how much equity the network destroys on top. What was already broken before the shock is taken out. The result is a range over the networks, for the system and for groups of at least three banks with equity.
+- **`spec`**: `StressSpec` 1.1, what defines a run, read from JSON and validated. Losses on external assets, private credit, public debt and central bank debt work. **Deposit withdrawals and cuts of interbank funding are read and not supported yet**: running one is an error.
+- **`contracts`** and **`snapshot`**: `InstitutionMarginSnapshot` 1.1, the balance sheets of a system on one date, read from JSON and validated.
 
 ## Example
 
@@ -38,6 +38,28 @@ fn main() -> Result<(), ReconstructionError> {
     let settings = NetworkSettings { seed: 42, ensemble_size: 1_000, method, tolerance: 1e-9, max_iterations: 200 };
     let links = NetworkSampler::new(&margins, settings)?.run(|_, network| network.shape.links);
     assert!(links.iter().all(|links| *links == Ok(6)));
+    Ok(())
+}
+```
+
+A shock on those balance sheets, and what the networks do with it:
+
+```rust
+use std::fs::read_to_string;
+
+use finnet_core::contracts::InstitutionMarginSnapshot;
+use finnet_core::spec::StressSpec;
+use finnet_core::stress::StressRun;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Three banks in a chain: the first owes 20 to the second, and the second owes 15 to the third.
+    let snapshot = InstitutionMarginSnapshot::from_json(&read_to_string("tests/fixtures/institution-margin-snapshot.example.json")?)?;
+    // The first one loses 4 of its 5 of equity.
+    let spec = StressSpec::from_json(&read_to_string("tests/fixtures/stress-spec.example.json")?)?;
+    let summary = StressRun::new(&snapshot, &spec)?.run()?;
+    assert_eq!(summary.contagion.defaults.median, 0.0); // everybody still pays
+    assert!(summary.direct.initial_loss_ratio < 0.2); // 4 of 22
+    assert!(summary.contagion.debtrank_ratio.median > 0.7); // and the network adds 17
     Ok(())
 }
 ```

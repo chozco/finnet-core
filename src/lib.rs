@@ -1,11 +1,18 @@
-pub mod contagion;
+mod clearing;
 pub mod contracts;
+mod debtrank;
 pub mod ensemble;
-pub mod graph;
+mod groups;
+#[cfg(test)]
+mod hand_solved;
 mod newton;
+mod outcome;
 pub mod reconstruct;
+mod shocks;
 pub mod snapshot;
 mod sparse;
+pub mod spec;
+pub mod stress;
 
 /// Compiles and runs the example of the README with `cargo test`.
 #[cfg(doctest)]

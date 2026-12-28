@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.1",
+  "snapshot_date": "2026-10-31",
+  "seed": 42,
+  "ensemble_size": 1000,
+  "network": {
+    "method": "sparse",
+    "target_density": 0.04
+  },
+  "other_liabilities_rank": "pari_passu",
+  "shocks": [
+    {
+      "type": "interbank_funding_cut",
+      "target": {
+        "scope": "institution",
+        "institution_id": "B1"
+      },
+      "fraction": 1.0
+    },
+    {
+      "type": "private_credit_loss",
+      "target": {
+        "scope": "all"
+      },
+      "fraction": 0.05
+    },
+    {
+      "type": "central_bank_haircut",
+      "fraction": 0.1
+    }
+  ],
+  "price_impact": {
+    "per_fraction_sold": 0.3
+  },
+  "exercise_central_bank_puts": false,
+  "tolerance": 1e-09,
+  "max_iterations": 10000
+}
