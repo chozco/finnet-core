@@ -152,6 +152,51 @@ fn ac_022_a_network_that_does_not_finish_is_counted_and_leaves_the_ranges() {
     }
 }
 
+#[test]
+fn ac_022_a_failed_network_does_not_dilute_the_others() {
+    // Everybody loses almost everything, so in every network somebody defaults.
+    let mut spec = run_of(everybody_loses(0.9));
+    spec["ensemble_size"] = json!(1_000);
+    spec["network"]["target_density"] = json!(0.05);
+    let mut some_fail = (1..50).filter_map(|rounds| {
+        spec["max_iterations"] = json!(rounds);
+        let summary = run(thirty_banks(), &spec).ok()?;
+        (summary.replicas.failed > 0).then_some(summary)
+    });
+    let summary = some_fail.next().unwrap();
+    assert!(summary.replicas.completed < 1_000);
+    assert_eq!(summary.contagion.any_default_share, 1.0);
+    // The warning is about the networks that were asked for.
+    assert!(!summary.flags.contains(&Flag::EnsembleBelow1000));
+}
+
+#[test]
+fn ac_018_the_largest_error_is_that_of_the_tolerance_asked_for() {
+    // Each bank lent 10 to the other with an equity of 20, so each round adds half of the one before and none is the last.
+    let banks = || {
+        vec![
+            bank("A", 50.0, 30.0, 10.0, 10.0),
+            bank("A", 50.0, 30.0, 10.0, 10.0),
+        ]
+    };
+    for tolerance in [1e-6, 1e-9, 1e-12] {
+        let mut spec = run_of(json!([loss_of("B1", 8.0)]));
+        spec["tolerance"] = json!(tolerance);
+        let summary = run(banks(), &spec).unwrap();
+        let error = summary.convergence.max_residual;
+        assert!(
+            error <= tolerance && error > tolerance / 2.5,
+            "{error} with {tolerance}"
+        );
+        // The first one loses 8/20 / (1 - 1/4) in all, and the second half of that.
+        let added = summary.contagion.debtrank_ratio.median;
+        assert!(
+            (added - (0.8 - 0.4) / 2.0).abs() <= 2.0 * tolerance,
+            "{added}"
+        );
+    }
+}
+
 /// Two banks that owe 1,000 to each other. The first one is short by 1, and each round by one more.
 fn slow_ring() -> Vec<InstitutionBalance> {
     vec![

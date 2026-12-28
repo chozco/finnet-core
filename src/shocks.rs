@@ -212,6 +212,14 @@ mod tests {
     }
 
     #[test]
+    fn what_takes_out_cash_takes_no_value() {
+        let target = Target::All;
+        let fraction = 1.0;
+        let cut = Shock::InterbankFundingCut { target, fraction };
+        assert_eq!(losses(&u_and_v(), &[cut]), [0.0, 0.0]);
+    }
+
+    #[test]
     fn ec_001_no_shocks_no_loss() {
         let losses = losses(&u_and_v(), &[]);
         assert_eq!(losses, [0.0, 0.0]);

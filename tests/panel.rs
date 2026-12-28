@@ -18,6 +18,8 @@ const TOLERANCE: f64 = 1e-9;
 const MONTHS: usize = 190;
 /// The most that phase 0 needed.
 const MOST_ITERATIONS: usize = 7;
+/// Of each calculation after a shock, and more than the networks need.
+const MOST_ROUNDS: usize = 50;
 /// Of each month in the sparse test.
 const NETWORKS: usize = 100;
 
@@ -186,7 +188,7 @@ fn stress(snapshot: &InstitutionMarginSnapshot, shocks: &Value, networks: usize)
         "price_impact": when(json!({"per_fraction_sold": 0.3})),
         "exercise_central_bank_puts": when(json!(false)),
         "tolerance": TOLERANCE,
-        "max_iterations": 200,
+        "max_iterations": MOST_ROUNDS,
     });
     let spec = StressSpec::from_json(&spec.to_string()).unwrap();
     StressRun::new(snapshot, &spec).unwrap()

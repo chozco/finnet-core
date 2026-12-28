@@ -167,6 +167,15 @@ fn each_shock() -> Vec<Value> {
 }
 
 #[test]
+fn ac_001_each_shock_has_the_name_of_the_contract() {
+    for shock in each_shock() {
+        let mut spec = haircut();
+        spec["shocks"].as_array_mut().unwrap().push(shock.clone());
+        assert_eq!(read(&spec).unwrap().shocks[1].name(), shock["type"]);
+    }
+}
+
+#[test]
 fn ac_002_each_field_is_required() {
     let fields = example();
     let fields: Vec<&String> = fields.as_object().unwrap().keys().collect();

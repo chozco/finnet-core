@@ -702,3 +702,17 @@ impl<'de> Deserialize<'de> for Strict {
         deserializer.deserialize_any(AnyValue)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde::de::value::{BytesDeserializer, Error};
+
+    use super::*;
+
+    #[test]
+    fn what_is_not_a_json_value_says_what_was_expected() {
+        let error = Strict::deserialize(BytesDeserializer::<Error>::new(b"1")).err();
+        let message = error.unwrap().to_string();
+        assert!(message.ends_with("expected a JSON value"), "{message}");
+    }
+}
