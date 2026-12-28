@@ -8,8 +8,8 @@ Deterministic Rust engine for systemic risk analysis, partial-data interbank net
 
 - **`reconstruct`**: The dense network that meets every institution's totals (RAS / Maximum Entropy), returned with its measured error: each institution is judged by its own totals. A network that cannot exist, or that did not reach its totals, is an error that says why. The difference between what was borrowed and lent goes to an explicit external node.
 - **`ensemble`**: Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same machine.
-- **`stress`**: A run on every network of the ensemble. Each bank gets one loss from the shocks. Eisenberg-Noe (2001) clearing, with deposits first, says who stops paying; DebtRank as of Bardoscia et al. (2015) says how much equity the network destroys on top. What was already broken before the shock is taken out. The result is a range over the networks, for the system and for groups of at least three banks with equity.
-- **`spec`**: `StressSpec` 1.1, what defines a run, read from JSON and validated. Losses on external assets, private credit, public debt and central bank debt work. **Deposit withdrawals and cuts of interbank funding are read and not supported yet**: running one is an error.
+- **`stress`**: A run on every network of the ensemble. Each bank gets one loss from the shocks. If deposits leave or interbank funding is cut, the banks without enough cash sell public debt, its price falls and everybody who holds it loses. On what is left, Eisenberg-Noe (2001) clearing, with deposits first, says who stops paying; DebtRank as of Bardoscia et al. (2015) says how much equity the network destroys on top. What was already broken before the shock is taken out. The result is a range over the networks, for the system and for groups of at least three banks with equity.
+- **`spec`**: `StressSpec` 1.1, what defines a run, read from JSON and validated. Its six shocks are losses on external assets, private credit, public debt and central bank debt, deposit withdrawals, and cuts of interbank funding.
 - **`contracts`** and **`snapshot`**: `InstitutionMarginSnapshot` 1.1, the balance sheets of a system on one date, read from JSON and validated.
 
 ## Example
@@ -63,6 +63,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+What if 18 % of the deposits in pesos leave and public debt loses a quarter of its value?
+
+```rust
+use std::fs::read_to_string;
+
+use finnet_core::contracts::InstitutionMarginSnapshot;
+use finnet_core::spec::StressSpec;
+use finnet_core::stress::StressRun;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let snapshot = InstitutionMarginSnapshot::from_json(&read_to_string("tests/fixtures/institution-margin-snapshot.example.json")?)?;
+    // The price falls 30 % if everything is sold.
+    let spec = StressSpec::from_json(&read_to_string("tests/fixtures/stress-spec-quita-y-retiro.example.json")?)?;
+    let summary = StressRun::new(&snapshot, &spec)?.run()?;
+    // The banks sell a third of their public debt, and its price falls a tenth more.
+    assert!((summary.liquidity.price_change.median + 0.1).abs() < 1e-9);
+    // The haircut takes 34 % of the equity, the sales 10 % and the network 48 %.
+    assert!((summary.direct.initial_loss_ratio - 0.34).abs() < 0.01);
+    assert!((summary.liquidity.fire_sale_loss_ratio.median - 0.10).abs() < 0.01);
+    assert!((summary.contagion.debtrank_ratio.median - 0.48).abs() < 0.01);
+    Ok(())
+}
+```
+
+Nobody has measured how far that price falls in Argentina, so **a result with sales has to be read with several impacts**. And the balance sheets do not say the currency of each security: a withdrawal in dollars supposes that any of them can be sold for dollars, which is optimistic.
 
 ## Quick Verification
 

@@ -58,8 +58,16 @@ pub fn chain() -> Vec<InstitutionBalance> {
 /// Ten networks at 4 %, with these shocks and a tolerance far below what the results are compared with.
 pub fn run_of(shocks: Value) -> Value {
     let mut spec: Value = serde_json::from_str(SPEC).unwrap();
-    let is_haircut = |shock: &Value| shock["type"] == "security_haircut";
-    if shocks.as_array().unwrap().iter().any(is_haircut) {
+    let may_sell = |shock: &Value| {
+        let kind = shock["type"].as_str().unwrap();
+        [
+            "security_haircut",
+            "deposit_withdrawal",
+            "interbank_funding_cut",
+        ]
+        .contains(&kind)
+    };
+    if shocks.as_array().unwrap().iter().any(may_sell) {
         spec["price_impact"] = json!({"per_fraction_sold": 0.3});
         spec["exercise_central_bank_puts"] = json!(false);
     }
