@@ -56,10 +56,16 @@ pub(crate) struct Settled {
 }
 
 impl Settled {
-    /// How much money is between two ways of paying.
+    /// How much money is between two ways of paying. Securities that are worth nothing still count, one by one: a bank gives
+    /// them up all the same.
     fn distance_to(&self, other: &Self, after_haircut: f64) -> f64 {
         let securities = (other.sold - self.sold).abs() + (other.put - self.put).abs();
-        securities * after_haircut
+        let worth = if after_haircut > 0.0 {
+            after_haircut
+        } else {
+            1.0
+        };
+        securities * worth
             + (other.to_depositors - self.to_depositors).abs()
             + (other.of_the_cut - self.of_the_cut).abs()
     }
@@ -809,5 +815,47 @@ mod tests {
         };
         assert_eq!(prices.fall(100.0), 1.0);
         assert_eq!(prices.fall(50.0), 0.5 * (1.0 + f64::EPSILON));
+    }
+
+    #[test]
+    fn ac_006_the_puts_are_used_also_when_they_give_nothing() {
+        // H3 with a haircut of 100 %. What M collects is enough for its withdrawal, and its puts go first all the same.
+        let mut case = liquidity_case("H3");
+        case.shocks.push(Shock::SecurityHaircut {
+            fraction: 1.0,
+            include_public_sector_loans: false,
+        });
+        let m = solve(&case).settled[1];
+        assert_eq!((m.put, m.sold, m.to_depositors), (10.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn ac_008_dollars_go_before_the_cut() {
+        let bank = AfterShocks {
+            withdrawn_dollars: 20.0,
+            securities: 40.0,
+            ..AfterShocks::default()
+        };
+        let settled = settle(&bank, 1.0, 0.0, 0.0, 30.0);
+        assert_eq!((settled.to_depositors, settled.of_the_cut), (20.0, 20.0));
+    }
+
+    #[test]
+    fn ac_009_what_is_only_rounding_depends_on_what_is_collected_and_cut_too() {
+        // It is short of a ten-millionth, and collects and owes a billion.
+        let bank = AfterShocks {
+            securities: 10.0,
+            ..AfterShocks::default()
+        };
+        let sold = |collected: f64, cut: f64| settle(&bank, 1.0, 0.0, collected, cut).sold;
+        assert_eq!(sold(1e9 - 1e-7, 1e9), 0.0);
+        assert!(sold(1e9 - 1e-3, 1e9) > 0.0);
+    }
+
+    #[test]
+    fn what_each_bank_has_to_pay() {
+        // 30 pesos and 9 dollars.
+        assert_close("G1", &solve(&liquidity_case("G1")).demanded, &[39.0, 0.0]);
+        assert_close("I3", &solve(&liquidity_case("I3")).demanded, &[15.0, 0.0]);
     }
 }

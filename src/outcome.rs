@@ -231,10 +231,11 @@ fn damage(loss: f64, equity: f64) -> f64 {
     }
 }
 
-/// 0 if there is nothing to compare with.
+/// From 0 to 1: a part that was added up in another order may be a hair above the whole, and the contract does not accept it. It is 0
+/// if there is nothing to compare with.
 fn ratio(part: f64, whole: f64) -> f64 {
     if whole > 0.0 {
-        part / whole
+        (part / whole).min(1.0)
     } else {
         0.0
     }
@@ -560,6 +561,11 @@ mod tests {
         *fraction = 0.5;
         // A is still owed 5 by a bank that loses everything.
         assert_eq!(liquid(&case).1.network_loss, [0.0, 5.0]);
+        // Of the 5 that are cut, T has only 3.
+        case.institutions[0].liquid_assets = 3.0;
+        let (_, outcome) = liquid(&case);
+        assert_close("half", &[outcome.funding_cut_unpaid_ratio], &[0.4]);
+        assert_close("half", &outcome.network_loss, &[0.0, 7.0]);
     }
 
     /// How far the balance sheet of each bank is from its equity less its losses, over what it has.
@@ -606,6 +612,48 @@ mod tests {
             assert_eq!(outcome.short_of_cash, [false; 2]);
             assert_eq!(outcome.defaults, [false; 2]);
         }
+    }
+
+    #[test]
+    fn ec_003_a_cut_when_nobody_borrowed_leaves_nothing_unpaid() {
+        let mut case = liquidity_case("G1");
+        case.shocks.push(liquidity_case("I2").shocks[0].clone());
+        let (_, outcome) = liquid(&case);
+        assert_eq!(outcome.funding_cut_unpaid_ratio, 0.0);
+        assert_eq!(outcome.unpaid_interbank_ratio, 0.0);
+    }
+
+    #[test]
+    fn what_was_sold_in_two_times_is_never_more_than_everything() {
+        // 49.19 for the depositors and the rest for the cut, which is not enough. Added up, they are a hair above 880.58.
+        let mut case = liquidity_case("I4 with the cut");
+        case.impact = crate::spec::PriceImpact::PerFractionSold(0.0);
+        case.debts = vec![(0, 1, 2000.0)];
+        case.institutions[0].liquid_assets = 0.0;
+        let mut found = 0;
+        for cents in 1..=2_000 {
+            let securities = 880.0 + f64::from(cents) / 100.0;
+            case.institutions[0].sovereign_securities = securities;
+            case.institutions[0].external_assets = securities + 5.0;
+            case.institutions[0].external_deposits = 49.19;
+            case.shocks = vec![
+                crate::spec::Shock::InterbankFundingCut {
+                    target: crate::spec::Target::All,
+                    fraction: 1.0,
+                },
+                crate::spec::Shock::DepositWithdrawal {
+                    target: crate::spec::Target::Institution("0".into()),
+                    fraction: 1.0,
+                    currency: crate::spec::DepositCurrency::All,
+                    reserve_release: crate::spec::ReserveRelease::Proportional,
+                },
+            ];
+            let (banks, outcome) = liquid(&case);
+            assert_eq!(outcome.fraction_sold, 1.0, "{securities}");
+            let solved = liquidity(&case.network(), &banks.after, &banks.prices, LIMITS).unwrap();
+            found += usize::from(solved.settled[0].sold > securities);
+        }
+        assert!(found > 0, "no case needs the limit");
     }
 
     #[test]
@@ -882,6 +930,30 @@ mod tests {
                     (case, which)
                 },
             )
+        }
+
+        #[test]
+        fn the_random_banks_are_hard_enough() {
+            use proptest::strategy::ValueTree;
+            use proptest::test_runner::TestRunner;
+
+            let (mut runner, markets) = (TestRunner::deterministic(), run_on_the_banks());
+            let (mut in_part, mut puts, mut without_equity) = (0, 0, 0);
+            const DRAWS: usize = 2_000;
+            for _ in 0..DRAWS {
+                let (case, _) = markets.new_tree(&mut runner).unwrap().current();
+                let banks = Banks::new(&case.snapshot(), &case.spec());
+                let outcome = banks.outcome(&case.network(), LIMITS).unwrap();
+                let unpaid = outcome.funding_cut_unpaid_ratio;
+                in_part += usize::from(unpaid > 0.0 && unpaid < 1.0);
+                puts += usize::from(outcome.puts_exercised_ratio > 0.0);
+                without_equity += usize::from(banks.equity.iter().any(|equity| *equity <= 0.0));
+            }
+            assert!(in_part >= DRAWS / 4, "{in_part}");
+            assert!(
+                puts >= DRAWS / 10 && without_equity >= DRAWS / 10,
+                "{puts} {without_equity}"
+            );
         }
 
         fn config() -> ProptestConfig {

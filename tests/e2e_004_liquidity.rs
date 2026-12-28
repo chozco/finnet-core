@@ -208,7 +208,7 @@ fn i1() -> StressSummary {
 }
 
 #[test]
-fn ac_001_ac_019_the_examples_with_cash_shocks_are_run() {
+fn ac_001_the_examples_with_cash_shocks_are_run() {
     let snapshot = InstitutionMarginSnapshot::from_json(SNAPSHOT).unwrap();
     for text in [WITHDRAWAL, CUT] {
         let spec = StressSpec::from_json(text).unwrap();
@@ -565,7 +565,7 @@ fn ac_021_each_group_loses_over_its_own_equity() {
         of_it.map(|bank| bank.equity.max(0.0)).sum()
     };
     // Without a cut every network gives the same, so the medians add up.
-    let spec = spec_of(json!([withdrawal(0.4)]));
+    let spec = spec_of(json!([withdrawal(0.15)]));
     let summary = run(market(), &spec);
     assert_eq!(summary.groups.len(), 3);
     let lost = |group: &finnet_core::stress::GroupSummary| {
@@ -579,8 +579,32 @@ fn ac_021_each_group_loses_over_its_own_equity() {
 }
 
 #[test]
+fn ac_019_ranges_with_a_cut_and_points_without_it() {
+    let liquidity = |shocks: Value| run(market(), &spec_of(shocks)).liquidity;
+    let with = liquidity(json!([cut(0.3), withdrawal(0.15)]));
+    for band in [
+        with.fraction_sold,
+        with.price_change,
+        with.fire_sale_loss_ratio,
+    ] {
+        assert!(
+            band.p02_5 < band.median && band.median < band.p97_5,
+            "{band:?}"
+        );
+    }
+    let without = liquidity(json!([withdrawal(0.15)]));
+    for band in [
+        without.fraction_sold,
+        without.price_change,
+        without.fire_sale_loss_ratio,
+    ] {
+        assert!(band.p02_5 == band.p97_5 && band.median != 0.0, "{band:?}");
+    }
+}
+
+#[test]
 fn ac_022_the_same_bytes_with_any_number_of_threads() {
-    let mut spec = spec_of(json!([haircut(), cut(1.0), withdrawal(0.4)]));
+    let mut spec = spec_of(json!([haircut(), cut(0.3), withdrawal(0.15)]));
     spec["ensemble_size"] = json!(64);
     let bytes = |threads: usize| {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);

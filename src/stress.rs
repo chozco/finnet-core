@@ -275,7 +275,8 @@ impl StressRun {
             equity += self.banks.equity[*bank];
         }
         if equity > 0.0 {
-            lost / equity
+            // Rounding may leave it a hair above, and the contract does not accept it.
+            (lost / equity).min(1.0)
         } else {
             0.0
         }

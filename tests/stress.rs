@@ -720,16 +720,29 @@ fn ac_014_networks_whose_price_does_not_settle_are_counted() {
         spec["max_iterations"] = json!(most);
         run(banks.clone(), &spec)
     };
-    let some = (5..200).find_map(|most| rounds(most).ok().filter(|s| s.replicas.failed > 0));
-    let some = some.unwrap();
-    assert!(some.replicas.completed > 0);
+    // The networks are already there with fewer rounds than the liquidity needs.
+    let is_the_liquidity = |error: &StressError| {
+        matches!(
+            error,
+            StressError::NoNetwork {
+                source: NetworkFailure::Channel(ChannelError::NotConverged {
+                    channel: Channel::Liquidity,
+                    ..
+                }),
+                ..
+            }
+        )
+    };
+    let first = (1..200).find(|most| rounds(*most).is_err_and(|error| is_the_liquidity(&error)));
+    let some = (first.unwrap()..200)
+        .find_map(|most| rounds(most).ok())
+        .unwrap();
+    assert!(some.replicas.failed > 0 && some.replicas.completed > 0);
     assert_eq!(
         some.convergence.networks.unconverged_replicas,
         some.replicas.failed
     );
     assert!(some.flags.contains(&Flag::UnconvergedReplicas));
-    let error = rounds(3).unwrap_err();
-    assert!(matches!(error, StressError::NoNetwork { .. }), "{error}");
 }
 
 // ---- SC-002: random balance sheets
@@ -886,7 +899,8 @@ mod properties {
             let given = liquidity.fraction_sold.p02_5 + liquidity.puts_exercised_ratio.p02_5;
             prop_assert!(given <= 1.0 + 1e-12, "{given}");
             for band in [economic, book, liquidity.fraction_sold, liquidity.puts_exercised_ratio, liquidity.funding_cut_unpaid_ratio] {
-                prop_assert!(0.0 <= band.p02_5 && band.p97_5 <= 1.0 + 1e-12, "{band:?}");
+                // As the schema of the contract asks.
+                prop_assert!(0.0 <= band.p02_5 && band.p97_5 <= 1.0, "{band:?}");
             }
             let expected: f64 = -impact * liquidity.fraction_sold.median;
             prop_assert!(f64::abs(liquidity.price_change.median - expected) <= 1e-9, "{:?}", liquidity.price_change);
