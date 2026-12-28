@@ -2,7 +2,7 @@
 
 Deterministic Rust engine for systemic risk analysis, partial-data interbank network reconstruction, and contagion stress testing over directed weighted financial graphs.
 
-**Status:** under construction, nothing published yet. It works as a Rust library; the command line and the Python bindings are not usable yet.
+**Status:** under construction, nothing published yet. It works from a terminal, from Python and as a Rust library.
 
 ## Scope
 
@@ -12,7 +12,50 @@ Deterministic Rust engine for systemic risk analysis, partial-data interbank net
 - **`spec`**: `StressSpec` 1.1, what defines a run, read from JSON and validated. Its six shocks are losses on external assets, private credit, public debt and central bank debt, deposit withdrawals, and cuts of interbank funding.
 - **`contracts`** and **`snapshot`**: `InstitutionMarginSnapshot` 1.1, the balance sheets of a system on one date, read from JSON and validated.
 
-## Example
+- **`report`**: From the two documents to the whole `EnsembleContagionSummary` 1.1, with the exact run, the SHA-256 of the balance sheets and the version of the engine. The command line and Python only call this.
+
+## From a terminal
+
+```powershell
+finnet-cli --snapshot balances.json --spec run.json --output summary.json
+```
+
+In a Unix shell the run and the summary can also go through the standard input and output:
+
+```bash
+finnet-cli --snapshot balances.json < run.json > summary.json
+```
+
+**In PowerShell use the three files.** There `<` is an error, and a pipe can change the accents, so the name of a group may not be found.
+
+## From Python
+
+```python
+from pathlib import Path
+
+import finnet_core
+
+try:
+    summary = finnet_core.run(Path("balances.json").read_bytes(), Path("run.json").read_bytes())
+except finnet_core.FinnetError as error:
+    print(error.code, error.message)
+```
+
+The balance sheets are `bytes`, because the summary carries the fingerprint of the file as it is. The run is `bytes` or `str`. What comes back is a `str` with JSON, the same bytes that the command line writes. It is not published yet: `maturin develop --release` installs it in the current environment.
+
+## When there is no summary
+
+The command line writes one line of JSON in the error output, `{"code": …, "message": …}`, and its exit code is 1. Python raises `FinnetError`, with `code` and `message`.
+
+| Code | When |
+|---|---|
+| `SCHEMA_INVALID`, `IDENTITY_MISMATCH`, `HOLDINGS_EXCEED_ASSETS`, `PART_EXCEEDS_TOTAL`, `DUPLICATE_INSTITUTION` | the balance sheets are wrong, and the message starts with `snapshot:` |
+| `SCHEMA_INVALID`, `DATE_MISMATCH`, `UNKNOWN_TARGET`, `IMPACT_OUT_OF_RANGE` | the run is wrong, and the message starts with `spec:` |
+| `INFEASIBLE` | no network can meet the totals of the balance sheets |
+| `NO_RESULT` | no network gave a result |
+| `CLI_USAGE`, `IO_ERROR` | the options of the command line, or a file |
+
+## From Rust
 
 ```rust
 use finnet_core::reconstruct::{reconstruct_dense, Margins, ReconstructionError};
@@ -94,6 +137,9 @@ Nobody has measured how far that price falls in Argentina, so **a result with sa
 
 ```powershell
 cargo test
+cargo build --release
+maturin build --release --out dist
+python -m pytest tests\python    # in an environment with the wheel, pytest and jsonschema
 ```
 
 ## License & Citation
