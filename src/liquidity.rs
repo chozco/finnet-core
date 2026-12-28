@@ -858,4 +858,21 @@ mod tests {
         assert_close("G1", &solve(&liquidity_case("G1")).demanded, &[39.0, 0.0]);
         assert_close("I3", &solve(&liquidity_case("I3")).demanded, &[15.0, 0.0]);
     }
+
+    #[test]
+    fn the_distance_is_in_money() {
+        let pays = |sold: f64, put: f64, to_depositors: f64, of_the_cut: f64| Settled {
+            put,
+            sold,
+            to_depositors,
+            of_the_cut,
+        };
+        let from = pays(1.0, 2.0, 30.0, 40.0);
+        let to = pays(5.0, 10.0, 14.0, 8.0);
+        // 12 securities, and 48 of money.
+        for (after_haircut, distance) in [(1.0, 60.0), (0.25, 51.0), (0.0, 60.0)] {
+            assert_eq!(from.distance_to(&to, after_haircut), distance);
+            assert_eq!(to.distance_to(&from, after_haircut), distance);
+        }
+    }
 }

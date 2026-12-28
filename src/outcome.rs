@@ -668,16 +668,19 @@ mod tests {
 
     #[test]
     fn ac_018_the_unpaid_share_is_over_the_original_debt() {
-        // X pays 2 of the 5 that were cut, and then loses everything that it had left: the other 3 are never paid.
-        let mut case = liquidity_case("I3");
-        case.shocks.push(crate::spec::Shock::ExternalAssetLoss {
-            target: crate::spec::Target::Institution("0".into()),
-            size: crate::spec::LossSize::Amount(48.0),
-        });
-        let (_, outcome) = liquid(&case);
-        assert_close("I3", &[outcome.funding_cut_unpaid_ratio], &[0.6]);
-        assert_close("I3", &[outcome.unpaid_interbank_ratio], &[0.6]);
-        assert_eq!(outcome.defaults, [true, false]);
+        // X pays 2 of the 5 that were cut. If it loses everything that it had left, the other 3 are never paid. If it loses
+        // 11.5 it has 41.5 for its 40 of deposits, and pays half of them.
+        for (loss, unpaid) in [(48.0, 0.6), (11.5, 0.3)] {
+            let mut case = liquidity_case("I3");
+            case.shocks.push(crate::spec::Shock::ExternalAssetLoss {
+                target: crate::spec::Target::Institution("0".into()),
+                size: crate::spec::LossSize::Amount(loss),
+            });
+            let (_, outcome) = liquid(&case);
+            assert_close("I3", &[outcome.funding_cut_unpaid_ratio], &[0.6]);
+            assert_close("I3", &[outcome.unpaid_interbank_ratio], &[unpaid]);
+            assert_eq!(outcome.defaults, [true, false]);
+        }
     }
 
     #[test]
