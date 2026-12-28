@@ -3,12 +3,11 @@
 use std::borrow::Cow;
 
 use crate::clearing::{clear, owed_to_others, Books, Clearing, Limits};
-use crate::contracts::InstitutionMarginSnapshot;
+use crate::contract::{InstitutionMarginSnapshot, LiabilitiesRank, StressSpec};
 use crate::debtrank::debtrank;
 use crate::liquidity::{liquidity, Liquidity, Prices};
 use crate::reconstruct::{ReconstructedNetwork, MARGIN_FLOOR};
 use crate::shocks::{after_shocks, AfterShocks};
-use crate::spec::{LiabilitiesRank, StressSpec};
 use crate::stress::ChannelError;
 
 /// The banks before the shocks and right after them. It is the same for every network.
@@ -555,7 +554,8 @@ mod tests {
     #[test]
     fn ac_015_half_a_cut_leaves_half_the_debt() {
         let mut case = liquidity_case("I4 with the cut");
-        let crate::spec::Shock::InterbankFundingCut { fraction, .. } = &mut case.shocks[1] else {
+        let crate::contract::Shock::InterbankFundingCut { fraction, .. } = &mut case.shocks[1]
+        else {
             panic!("{:?}", case.shocks)
         };
         *fraction = 0.5;
@@ -627,7 +627,7 @@ mod tests {
     fn what_was_sold_in_two_times_is_never_more_than_everything() {
         // 49.19 for the depositors and the rest for the cut, which is not enough. Added up, they are a hair above 880.58.
         let mut case = liquidity_case("I4 with the cut");
-        case.impact = crate::spec::PriceImpact::PerFractionSold(0.0);
+        case.impact = crate::contract::PriceImpact::PerFractionSold(0.0);
         case.debts = vec![(0, 1, 2000.0)];
         case.institutions[0].liquid_assets = 0.0;
         let mut found = 0;
@@ -637,15 +637,15 @@ mod tests {
             case.institutions[0].external_assets = securities + 5.0;
             case.institutions[0].external_deposits = 49.19;
             case.shocks = vec![
-                crate::spec::Shock::InterbankFundingCut {
-                    target: crate::spec::Target::All,
+                crate::contract::Shock::InterbankFundingCut {
+                    target: crate::contract::Target::All,
                     fraction: 1.0,
                 },
-                crate::spec::Shock::DepositWithdrawal {
-                    target: crate::spec::Target::Institution("0".into()),
+                crate::contract::Shock::DepositWithdrawal {
+                    target: crate::contract::Target::Institution("0".into()),
                     fraction: 1.0,
-                    currency: crate::spec::DepositCurrency::All,
-                    reserve_release: crate::spec::ReserveRelease::Proportional,
+                    currency: crate::contract::DepositCurrency::All,
+                    reserve_release: crate::contract::ReserveRelease::Proportional,
                 },
             ];
             let (banks, outcome) = liquid(&case);
@@ -684,9 +684,9 @@ mod tests {
         // 11.5 it has 41.5 for its 40 of deposits, and pays half of them.
         for (loss, unpaid) in [(48.0, 0.6), (11.5, 0.3)] {
             let mut case = liquidity_case("I3");
-            case.shocks.push(crate::spec::Shock::ExternalAssetLoss {
-                target: crate::spec::Target::Institution("0".into()),
-                size: crate::spec::LossSize::Amount(loss),
+            case.shocks.push(crate::contract::Shock::ExternalAssetLoss {
+                target: crate::contract::Target::Institution("0".into()),
+                size: crate::contract::LossSize::Amount(loss),
             });
             let (_, outcome) = liquid(&case);
             assert_close("I3", &[outcome.funding_cut_unpaid_ratio], &[0.6]);
@@ -701,8 +701,8 @@ mod tests {
         let old = case("A4");
         let mut case = LiquidityCase {
             debts: old.debts.clone(),
-            shocks: vec![crate::spec::Shock::InterbankFundingCut {
-                target: crate::spec::Target::All,
+            shocks: vec![crate::contract::Shock::InterbankFundingCut {
+                target: crate::contract::Target::All,
                 fraction: 1.0,
             }],
             ..liquidity_case("I2")
@@ -758,9 +758,11 @@ mod tests {
         use proptest::test_runner::FileFailurePersistence;
 
         use super::*;
+        use crate::contract::LiabilitiesRank::{PariPassu, Senior};
+        use crate::contract::{
+            DepositCurrency, LossSize, PriceImpact, ReserveRelease, Shock, Target,
+        };
         use crate::hand_solved::{balance, quiet};
-        use crate::spec::LiabilitiesRank::{PariPassu, Senior};
-        use crate::spec::{DepositCurrency, LossSize, PriceImpact, ReserveRelease, Shock, Target};
 
         /// From 1 to 10^10, with as many small ones as large ones.
         fn uneven() -> impl Strategy<Value = f64> {

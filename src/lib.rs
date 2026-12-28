@@ -1,5 +1,5 @@
 mod clearing;
-pub mod contracts;
+pub mod contract;
 mod debtrank;
 pub mod ensemble;
 mod groups;
@@ -13,9 +13,7 @@ mod python;
 pub mod reconstruct;
 pub mod report;
 mod shocks;
-pub mod snapshot;
 mod sparse;
-pub mod spec;
 pub mod stress;
 
 /// Compiles and runs the example of the README with `cargo test`.

@@ -2,38 +2,15 @@
 //!
 //! Neither door does anything of this by itself, so both give the same bytes and the same errors.
 
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::contracts::{InstitutionMarginSnapshot, SnapshotError};
+use crate::contract::{
+    EnsembleContagionSummary, InstitutionMarginSnapshot, SnapshotError, SnapshotReference,
+    SpecError, StressSpec,
+};
 use crate::reconstruct::ReconstructionError;
-use crate::spec::{SpecError, StressSpec};
-use crate::stress::{check_size, StressError, StressRun, StressSummary};
-
-/// The `EnsembleContagionSummary` 1.1: the result of a run, with what is needed to repeat it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[non_exhaustive]
-pub struct EnsembleContagionSummary {
-    pub schema_version: &'static str,
-    /// The version of this crate.
-    pub engine_version: &'static str,
-    pub debtrank_version: &'static str,
-    pub snapshot: SnapshotReference,
-    pub spec: StressSpec,
-    #[serde(flatten)]
-    pub result: StressSummary,
-}
-
-/// Which balance sheets were used.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct SnapshotReference {
-    /// `YYYY-MM-DD`.
-    pub period_date: String,
-    /// The fingerprint of the bytes as they came.
-    pub sha256: String,
-}
+use crate::stress::{check_size, StressError, StressRun};
 
 /// Why there is no summary. Its text starts with the document that is wrong, if it is one.
 #[derive(Debug, Error)]

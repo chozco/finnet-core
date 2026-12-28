@@ -7,8 +7,9 @@ use std::fmt;
 
 use thiserror::Error;
 
-/// The loosest tolerance accepted, as a share of each node's own total. The `StressSpec` contract sets it.
-pub const MAX_TOLERANCE: f64 = 1e-6;
+use crate::contract::{
+    InstitutionBalance, InstitutionMarginSnapshot, SnapshotError, MAX_TOLERANCE,
+};
 
 /// An error that is always accepted, as a share of the network's total. Below it, an amount is only rounding.
 pub const MARGIN_FLOOR: f64 = 1e-12;
@@ -88,6 +89,21 @@ impl Margins {
 
     pub fn lent(&self) -> &[f64] {
         &self.lent
+    }
+}
+
+impl InstitutionMarginSnapshot {
+    /// What each institution owes and is owed in the interbank market. It validates first, so a snapshot that does not
+    /// add up never reaches a reconstruction.
+    pub fn margins(&self) -> Result<Margins, SnapshotError> {
+        self.validate()?;
+        let side =
+            |amount: fn(&InstitutionBalance) -> f64| self.institutions.iter().map(amount).collect();
+        Margins::new(
+            side(|institution| institution.interbank_liabilities_total),
+            side(|institution| institution.interbank_assets_total),
+        )
+        .map_err(|error| SnapshotError::schema("institutions", error.to_string()))
     }
 }
 

@@ -6,10 +6,9 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use finnet_core::contracts::InstitutionMarginSnapshot;
-use finnet_core::ensemble::{Band, NetworkFigures, NetworkMethod, NetworkSampler, NetworkSettings};
+use finnet_core::contract::{Band, InstitutionMarginSnapshot, NetworkMethod, StressSpec};
+use finnet_core::ensemble::{NetworkFigures, NetworkSampler, NetworkSettings};
 use finnet_core::reconstruct::{reconstruct_dense, Margins};
-use finnet_core::spec::StressSpec;
 use finnet_core::stress::StressRun;
 use serde_json::{json, Value};
 

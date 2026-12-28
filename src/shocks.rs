@@ -2,8 +2,10 @@
 //!
 //! It is the only thing that the rest knows about them, so another source of losses does not touch the channels.
 
-use crate::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
-use crate::spec::{DepositCurrency, LossSize, ReserveRelease, Shock, Target};
+use crate::contract::{
+    DepositCurrency, InstitutionBalance, InstitutionMarginSnapshot, LossSize, ReserveRelease,
+    Shock, Target,
+};
 
 /// One bank after the shocks and before it pays anything.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -207,7 +209,7 @@ impl Taken {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::SnapshotSource;
+    use crate::contract::SnapshotSource;
     use crate::hand_solved::assert_close;
 
     fn losses(snapshot: &InstitutionMarginSnapshot, shocks: &[Shock]) -> Vec<f64> {

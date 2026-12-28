@@ -5,9 +5,10 @@ mod common;
 
 use std::collections::HashSet;
 
+use finnet_core::contract::{Band, NetworkMethod};
 use finnet_core::ensemble::{
-    Band, EnsembleNetworkSummary, NetworkFigures, NetworkMethod, NetworkSampler, NetworkSettings,
-    ReplicaError, SummaryError, MAX_ENSEMBLE_SIZE,
+    EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings, ReplicaError,
+    SummaryError, MAX_ENSEMBLE_SIZE,
 };
 use finnet_core::reconstruct::{
     reconstruct_dense, Margins, ReconstructedNetwork, ReconstructionError, MARGIN_FLOOR,

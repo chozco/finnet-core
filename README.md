@@ -75,7 +75,8 @@ fn main() -> Result<(), ReconstructionError> {
 Who owes whom is not known, so a result should come from many possible networks and not from one:
 
 ```rust
-use finnet_core::ensemble::{NetworkMethod, NetworkSampler, NetworkSettings};
+use finnet_core::contract::NetworkMethod;
+use finnet_core::ensemble::{NetworkSampler, NetworkSettings};
 use finnet_core::reconstruct::{Margins, ReconstructionError};
 
 fn main() -> Result<(), ReconstructionError> {
@@ -93,8 +94,7 @@ A shock on those balance sheets, and what the networks do with it:
 ```rust
 use std::fs::read_to_string;
 
-use finnet_core::contracts::InstitutionMarginSnapshot;
-use finnet_core::spec::StressSpec;
+use finnet_core::contract::{InstitutionMarginSnapshot, StressSpec};
 use finnet_core::stress::StressRun;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -115,8 +115,7 @@ What if 18 % of the deposits in pesos leave and public debt loses a quarter of i
 ```rust
 use std::fs::read_to_string;
 
-use finnet_core::contracts::InstitutionMarginSnapshot;
-use finnet_core::spec::StressSpec;
+use finnet_core::contract::{InstitutionMarginSnapshot, StressSpec};
 use finnet_core::stress::StressRun;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

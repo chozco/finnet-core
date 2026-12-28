@@ -3,13 +3,12 @@
 //! Every expected value is the fraction of that document.
 
 use crate::clearing::{Books, Limits};
-use crate::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
-use crate::ensemble::NetworkMethod;
-use crate::reconstruct::{Margins, Problem, ReconstructedNetwork};
-use crate::spec::LiabilitiesRank::{self, PariPassu, Senior};
-use crate::spec::{
-    DepositCurrency, LossSize, PriceImpact, ReserveRelease, Shock, StressSpec, Target,
+use crate::contract::LiabilitiesRank::{self, PariPassu, Senior};
+use crate::contract::{
+    DepositCurrency, InstitutionBalance, InstitutionMarginSnapshot, LossSize, NetworkMethod,
+    PriceImpact, ReserveRelease, Shock, StressSpec, Target,
 };
+use crate::reconstruct::{Margins, Problem, ReconstructedNetwork};
 
 /// Far below what the results are compared with.
 pub(crate) const LIMITS: Limits = Limits {

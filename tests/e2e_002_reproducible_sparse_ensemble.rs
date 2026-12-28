@@ -3,13 +3,13 @@
 
 use std::collections::HashSet;
 
-use finnet_core::contracts::{InstitutionMarginSnapshot, SnapshotError};
+use finnet_core::contract::{
+    Band, InstitutionMarginSnapshot, NetworkMethod, SnapshotError, MAX_TOLERANCE,
+};
 use finnet_core::ensemble::{
-    Band, EnsembleNetworkSummary, NetworkFigures, NetworkMethod, NetworkSampler, NetworkSettings,
+    EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings,
 };
-use finnet_core::reconstruct::{
-    reconstruct_dense, ReconstructedNetwork, ReconstructionError, MAX_TOLERANCE,
-};
+use finnet_core::reconstruct::{reconstruct_dense, ReconstructedNetwork, ReconstructionError};
 use serde_json::{json, Value};
 
 const EXAMPLE: &str = include_str!("fixtures/institution-margin-snapshot.example.json");

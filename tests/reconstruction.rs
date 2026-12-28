@@ -3,9 +3,9 @@
 
 mod common;
 
+use finnet_core::contract::MAX_TOLERANCE;
 use finnet_core::reconstruct::{
-    reconstruct_dense, MarginSide, Margins, ReconstructedNetwork, ReconstructionError,
-    MARGIN_FLOOR, MAX_TOLERANCE,
+    reconstruct_dense, MarginSide, Margins, ReconstructedNetwork, ReconstructionError, MARGIN_FLOOR,
 };
 
 const TOLERANCE: f64 = 1e-9;

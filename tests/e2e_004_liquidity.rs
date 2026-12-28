@@ -8,10 +8,10 @@ mod cash;
 
 use banks::{bank, chain, loss_of, read, run_of, snapshot};
 use cash::{cut, withdrawal};
-use finnet_core::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
-use finnet_core::ensemble::Band;
-use finnet_core::spec::StressSpec;
-use finnet_core::stress::{Flag, StressError, StressRun, StressSummary};
+use finnet_core::contract::{
+    Band, Flag, InstitutionBalance, InstitutionMarginSnapshot, StressSpec, StressSummary,
+};
+use finnet_core::stress::{StressError, StressRun};
 use serde_json::{json, Value};
 
 const SNAPSHOT: &str = include_str!("fixtures/institution-margin-snapshot.example.json");
@@ -568,7 +568,7 @@ fn ac_021_each_group_loses_over_its_own_equity() {
     let spec = spec_of(json!([withdrawal(0.15)]));
     let summary = run(market(), &spec);
     assert_eq!(summary.groups.len(), 3);
-    let lost = |group: &finnet_core::stress::GroupSummary| {
+    let lost = |group: &finnet_core::contract::GroupSummary| {
         assert!(group.fire_sale_loss_ratio.median > 0.0);
         group.fire_sale_loss_ratio.median * equity(&group.institution_group)
     };
