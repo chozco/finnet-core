@@ -2,7 +2,7 @@
 //! Only the public API is used.
 
 use finnet_core::contract::{InstitutionMarginSnapshot, SnapshotError};
-use finnet_core::reconstruct::{reconstruct_dense, ReconstructedNetwork, ReconstructionError};
+use finnet_core::reconstruction::{reconstruct_dense, ReconstructedNetwork, ReconstructionError};
 use serde_json::{json, Value};
 
 const EXAMPLE: &str = include_str!("fixtures/institution-margin-snapshot.example.json");

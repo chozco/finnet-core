@@ -61,7 +61,7 @@ The command line writes one line of JSON in the error output, `{"code": …, "me
 ## From Rust
 
 ```rust
-use finnet_core::reconstruct::{reconstruct_dense, Margins, ReconstructionError};
+use finnet_core::reconstruction::{reconstruct_dense, Margins, ReconstructionError};
 
 fn main() -> Result<(), ReconstructionError> {
     // What three banks owe, and what they are owed. Nobody publishes who owes whom.
@@ -76,8 +76,7 @@ Who owes whom is not known, so a result should come from many possible networks 
 
 ```rust
 use finnet_core::contract::NetworkMethod;
-use finnet_core::ensemble::{NetworkSampler, NetworkSettings};
-use finnet_core::reconstruct::{Margins, ReconstructionError};
+use finnet_core::reconstruction::{NetworkSampler, NetworkSettings, Margins, ReconstructionError};
 
 fn main() -> Result<(), ReconstructionError> {
     let margins = Margins::new(vec![9.0, 6.0, 0.0, 5.0], vec![2.0, 3.0, 8.0, 7.0])?;

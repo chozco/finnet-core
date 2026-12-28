@@ -8,7 +8,7 @@ use crate::contract::{
     DepositCurrency, InstitutionBalance, InstitutionMarginSnapshot, LossSize, NetworkMethod,
     PriceImpact, ReserveRelease, Shock, StressSpec, Target,
 };
-use crate::reconstruct::{Margins, Problem, ReconstructedNetwork};
+use crate::reconstruction::{Margins, Problem, ReconstructedNetwork};
 
 /// Far below what the results are compared with.
 pub(crate) const LIMITS: Limits = Limits {

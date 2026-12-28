@@ -10,10 +10,11 @@ use crate::contract::{
     InstitutionMarginSnapshot, LiquiditySummary, ReplicaCounts, SnapshotError, SpecError,
     StressConvergence, StressSpec, StressSummary,
 };
-use crate::ensemble::{EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings};
 use crate::groups::{join_small, Group};
 use crate::outcome::{Banks, NetworkOutcome};
-use crate::reconstruct::ReconstructionError;
+use crate::reconstruction::{
+    EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings, ReconstructionError,
+};
 
 const FEW_NETWORKS: usize = 1_000;
 const WIDE_GAP: f64 = 0.25;

@@ -3,7 +3,7 @@
 //! Every amount is `weight * exp(x + y)`, with one unknown per debtor and one per creditor, found with Newton's method.
 //! Nothing here knows what a bank is.
 
-use crate::reconstruct::MARGIN_FLOOR;
+use super::ras::MARGIN_FLOOR;
 
 /// Rounds of RAS before the first step.
 const FIRST_ROUNDS: usize = 5;

@@ -9,7 +9,7 @@ use crate::contract::{
     EnsembleContagionSummary, InstitutionMarginSnapshot, SnapshotError, SnapshotReference,
     SpecError, StressSpec,
 };
-use crate::reconstruct::ReconstructionError;
+use crate::reconstruction::ReconstructionError;
 use crate::stress::{check_size, StressError, StressRun};
 
 /// Why there is no summary. Its text starts with the document that is wrong, if it is one.
@@ -120,7 +120,7 @@ fn hexadecimal(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reconstruct::{reconstruct_dense, MarginSide, Margins};
+    use crate::reconstruction::{reconstruct_dense, MarginSide, Margins};
 
     #[test]
     fn ac_005_what_the_engine_says_gets_its_code() {

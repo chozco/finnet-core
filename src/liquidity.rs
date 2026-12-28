@@ -2,7 +2,7 @@
 
 use crate::clearing::{owed_to_others, Limits};
 use crate::contract::{rounding, InstitutionMarginSnapshot, Shock, StressSpec};
-use crate::reconstruct::{ReconstructedNetwork, MARGIN_FLOOR};
+use crate::reconstruction::{ReconstructedNetwork, MARGIN_FLOOR};
 use crate::shocks::AfterShocks;
 use crate::stress::{Channel, ChannelError};
 

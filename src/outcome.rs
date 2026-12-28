@@ -6,7 +6,7 @@ use crate::clearing::{clear, owed_to_others, Books, Clearing, Limits};
 use crate::contract::{InstitutionMarginSnapshot, LiabilitiesRank, StressSpec};
 use crate::debtrank::debtrank;
 use crate::liquidity::{liquidity, Liquidity, Prices};
-use crate::reconstruct::{ReconstructedNetwork, MARGIN_FLOOR};
+use crate::reconstruction::{ReconstructedNetwork, MARGIN_FLOOR};
 use crate::shocks::{after_shocks, AfterShocks};
 use crate::stress::ChannelError;
 

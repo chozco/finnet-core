@@ -4,7 +4,7 @@
 mod common;
 
 use finnet_core::contract::MAX_TOLERANCE;
-use finnet_core::reconstruct::{
+use finnet_core::reconstruction::{
     reconstruct_dense, MarginSide, Margins, ReconstructedNetwork, ReconstructionError, MARGIN_FLOOR,
 };
 

@@ -1,19 +1,16 @@
 mod clearing;
 pub mod contract;
 mod debtrank;
-pub mod ensemble;
 mod groups;
 #[cfg(test)]
 mod hand_solved;
 mod liquidity;
-mod newton;
 mod outcome;
 #[cfg(feature = "python")]
 mod python;
-pub mod reconstruct;
+pub mod reconstruction;
 pub mod report;
 mod shocks;
-mod sparse;
 pub mod stress;
 
 /// Compiles and runs the example of the README with `cargo test`.

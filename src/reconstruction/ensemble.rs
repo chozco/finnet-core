@@ -9,13 +9,13 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::contract::{Band, ConvergenceSummary, NetworkMethod, NetworkSummary, ReplicaCounts};
-use crate::newton::{Amounts, Totals};
-use crate::reconstruct::{
+use super::newton::{Amounts, Totals};
+use super::ras::{
     check_settings, pairs, reconstruct_dense, Margins, NetworkShape, Problem, ReconstructedNetwork,
     ReconstructionError, ReconstructionReport,
 };
-use crate::sparse::{Draw, Links};
+use super::sparse::{Draw, Links};
+use crate::contract::{Band, ConvergenceSummary, NetworkMethod, NetworkSummary, ReplicaCounts};
 
 /// The most networks that a set can have. What is kept of each one takes about 100 MB, without what a run of the stress test
 /// adds, and running out of memory would end the process without an error.
