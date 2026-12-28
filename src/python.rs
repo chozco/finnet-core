@@ -1,7 +1,10 @@
 //! The module `finnet_core` of Python. It only checks the types and calls [`report`]: `finnet_core.pyi` says what it has.
 
+use std::process;
+use std::sync::OnceLock;
+
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyTypeError};
+use pyo3::exceptions::{PyException, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
@@ -19,7 +22,7 @@ create_exception!(
 /// `snapshot` is an InstitutionMarginSnapshot 1.1, in the bytes of its file: the summary carries their fingerprint. `spec` is a
 /// StressSpec 1.1. Both are JSON, and so is the EnsembleContagionSummary 1.1 that comes back.
 ///
-/// Raises FinnetError if there is no summary.
+/// Raises FinnetError if there is no summary, and RuntimeError in a process forked from one that already ran it.
 #[pyfunction]
 fn run(py: Python<'_>, snapshot: &Bound<'_, PyAny>, spec: &Bound<'_, PyAny>) -> PyResult<String> {
     // By hand: the conversion of PyO3 also takes a list of numbers as bytes.
@@ -34,10 +37,21 @@ fn run(py: Python<'_>, snapshot: &Bound<'_, PyAny>, spec: &Bound<'_, PyAny>) -> 
     let spec = if let Ok(bytes) = spec.downcast::<PyBytes>() {
         bytes.as_bytes().to_vec()
     } else if let Ok(text) = spec.downcast::<PyString>() {
-        text.to_str()?.as_bytes().to_vec()
+        // Python lets a text have half of a character, which is not UTF-8.
+        let Ok(text) = text.to_str() else {
+            return Err(exception(py, &ReportError::NotText { document: "spec" }));
+        };
+        text.as_bytes().to_vec()
     } else {
         return Err(must_be("spec", "bytes or str", spec));
     };
+    // The threads of the engine are not copied to a process made with `fork`, and waiting for them would never end.
+    static OWNER: OnceLock<u32> = OnceLock::new();
+    if *OWNER.get_or_init(process::id) != process::id() {
+        return Err(PyRuntimeError::new_err(
+            "the engine already ran in the process that this one was forked from: start it with \"spawn\" or \"forkserver\"",
+        ));
+    }
     // A copy, because the other threads work while the engine runs.
     let snapshot = snapshot.as_bytes().to_vec();
     let result = py.allow_threads(|| report(&snapshot, &spec));

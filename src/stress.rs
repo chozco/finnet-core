@@ -18,6 +18,11 @@ use crate::spec::{SpecError, StressSpec};
 
 const FEW_NETWORKS: usize = 1_000;
 const WIDE_GAP: f64 = 0.25;
+/// The most banks of a run. Each network takes 8 bytes for each pair, and running out of memory ends the process without an
+/// error.
+pub const MAX_INSTITUTIONS: usize = 2_000;
+/// The most banks times networks: what is kept of each bank on each network is about 40 bytes.
+const MOST_OUTCOMES: usize = 100_000_000;
 
 /// One of the calculations that follow the shock, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +110,10 @@ impl StressRun {
         snapshot: &InstitutionMarginSnapshot,
         spec: &StressSpec,
     ) -> Result<Self, StressError> {
+        let too_much = "are more than the engine can take";
+        if snapshot.institutions.len() > MAX_INSTITUTIONS {
+            return Err(SnapshotError::schema("institutions", too_much).into());
+        }
         let margins = snapshot.margins()?;
         let amounts = snapshot.institutions.iter();
         let everything: f64 = amounts
@@ -116,6 +125,14 @@ impl StressRun {
         }
         spec.validate()?;
         spec.validate_against(snapshot)?;
+        let outcomes = snapshot
+            .institutions
+            .len()
+            .saturating_mul(spec.ensemble_size);
+        if outcomes > MOST_OUTCOMES {
+            let reason = "is more than the engine can take with these institutions";
+            return Err(SpecError::schema("ensemble_size", reason).into());
+        }
         let settings = NetworkSettings {
             seed: spec.seed,
             ensemble_size: spec.ensemble_size,

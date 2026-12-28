@@ -16,3 +16,5 @@ classifiers = [
 
 [tool.maturin]
 features = ["extension-module"]
+# The package for Rust leaves the types out, and the one of the sources for Python is made from it.
+include = [{ path = "finnet_core.pyi", format = "sdist" }]

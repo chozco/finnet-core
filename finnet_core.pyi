@@ -15,5 +15,6 @@ def run(snapshot: bytes, spec: bytes | str) -> str:
     `snapshot` is an InstitutionMarginSnapshot 1.1, in the bytes of its file: the summary carries their fingerprint.
     `spec` is a StressSpec 1.1. Both are JSON, and so is the EnsembleContagionSummary 1.1 that comes back.
 
-    Raises FinnetError if there is no summary.
+    Raises FinnetError if there is no summary, and RuntimeError in a process forked from one that already ran it: with
+    `multiprocessing`, use "spawn" or "forkserver".
     """

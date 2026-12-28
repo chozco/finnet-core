@@ -567,6 +567,20 @@ fn ec_002_a_system_without_equity_loses_nothing() {
     );
 }
 
+#[test]
+fn ec_007_what_does_not_fit_in_memory_is_an_error() {
+    // More banks than the engine takes, and too many networks for a few of them.
+    let many = vec![bank("A", 10.0, 1.0, 0.0, 0.0); 2_001];
+    let error = run(many.clone(), &run_of(json!([]))).unwrap_err();
+    assert!(error.to_string().starts_with("institutions: "), "{error}");
+    let mut spec = run_of(json!([]));
+    spec["ensemble_size"] = json!(50_001);
+    let error = StressRun::new(&snapshot(many[..2_000].to_vec()), &read(&spec)).unwrap_err();
+    assert!(error.to_string().starts_with("ensemble_size: "), "{error}");
+    spec["ensemble_size"] = json!(50_000);
+    assert!(StressRun::new(&snapshot(many[..2_000].to_vec()), &read(&spec)).is_ok());
+}
+
 // ---- The liquidity
 
 /// The thirty banks with little cash, public debt and puts, that lose half of their deposits and all their funding.

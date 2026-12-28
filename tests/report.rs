@@ -274,3 +274,12 @@ fn ec_007_a_set_that_does_not_fit() {
         "spec: ensemble_size: is more than the engine can take"
     );
 }
+
+#[test]
+fn ec_007_amounts_that_cannot_be_added_up() {
+    let banks = (0..3).map(|_| bank("A", 9e307, 1.0, 0.0, 0.0)).collect();
+    let balances = serde_json::to_vec(&snapshot(banks)).unwrap();
+    let (code, message) = error_of(&balances, run_of(json!([])).to_string().as_bytes());
+    assert_eq!(code, "SCHEMA_INVALID");
+    assert!(message.starts_with("snapshot: institutions: "), "{message}");
+}

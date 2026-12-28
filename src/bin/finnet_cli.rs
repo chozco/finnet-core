@@ -64,6 +64,9 @@ fn answer(arguments: impl Iterator<Item = OsString>) -> Result<(), Failure> {
             output,
         } => (snapshot, spec, output),
     };
+    if let Some(output) = &output {
+        check_output(output, &[Some(&snapshot), spec.as_ref()])?;
+    }
     let snapshot = read_file(&snapshot)?;
     let spec = match spec {
         Some(path) => read_file(&path)?,
@@ -110,6 +113,28 @@ fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Request, Failur
         spec,
         output,
     })
+}
+
+/// Before a run that may take long: that there is a folder to write in, and that no document is written over. The same file
+/// can have more than one path, so what is compared is where they lead.
+fn check_output(output: &Path, inputs: &[Option<&PathBuf>]) -> Result<(), Failure> {
+    let folder = match output.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    fs::read_dir(folder).map_err(|error| Failure::io(output.display(), error))?;
+    // If it is not there yet, it is none of them.
+    let Ok(place) = fs::canonicalize(output) else {
+        return Ok(());
+    };
+    let is_it = |input: &&PathBuf| fs::canonicalize(input).is_ok_and(|input| input == place);
+    match inputs.iter().flatten().find(|input| is_it(input)) {
+        Some(input) => Err(Failure::usage(format!(
+            "--output is the file {}, which would be lost",
+            input.display()
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {

@@ -32,8 +32,8 @@ pub enum NetworkMethod {
     Dense,
 }
 
-/// The most networks that a set can have. Their figures take about 100 MB, and running out of memory would end the process
-/// without an error.
+/// The most networks that a set can have. What is kept of each one takes about 100 MB, without what a run of the stress test
+/// adds, and running out of memory would end the process without an error.
 pub const MAX_ENSEMBLE_SIZE: usize = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq)]

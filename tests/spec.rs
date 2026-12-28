@@ -545,6 +545,26 @@ fn ac_003_a_number_of_17_digits_comes_back_the_same() {
 }
 
 #[test]
+fn ac_003_a_whole_number_that_would_change_is_rejected() {
+    let amount = |amount: u64| with(example(), "/shocks/0/amount", json!(amount));
+    // Above 2^53 not every whole number has its place.
+    for exact in [4, 9_007_199_254_740_992, 9_007_199_254_740_994, 1 << 63] {
+        let spec = read(&amount(exact)).unwrap();
+        let size = LossSize::Amount(exact as f64);
+        assert!(
+            matches!(&spec.shocks[0], Shock::ExternalAssetLoss { size: found, .. } if *found == size)
+        );
+    }
+    for changed in [9_007_199_254_740_993, 12_345_678_901_234_567, u64::MAX] {
+        assert_eq!(
+            rejected_field(&amount(changed)),
+            "shocks[0].amount",
+            "{changed}"
+        );
+    }
+}
+
+#[test]
 fn ac_003_the_three_examples_come_back_equal() {
     for text in [LOSS, WITHDRAWAL, FUNDING_CUT] {
         let spec = StressSpec::from_json(text).unwrap();

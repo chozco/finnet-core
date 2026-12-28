@@ -12,6 +12,7 @@ import importlib.metadata
 import importlib.resources
 import inspect
 import json
+import multiprocessing
 import os
 import pickle
 import re
@@ -125,6 +126,9 @@ def test_ac_014_the_error_has_code_and_message():
         assert error.message.startswith(message)
         assert str(error) == error.message
         assert isinstance(error, Exception)
+    # Half of a character is not UTF-8, and Python lets a text have it.
+    error = error_of(SNAPSHOT.read_bytes(), "\ud800")
+    assert (error.code, error.message) == ("SCHEMA_INVALID", "spec: document: is not UTF-8")
 
 
 def test_ac_014_it_survives_pickle():
@@ -146,6 +150,29 @@ def test_ac_015_other_threads_keep_working():
         steps += 1
     # With the lock taken, this thread would only get to move at the start and at the end.
     assert done and steps > 20
+
+
+def run_the_example(results):
+    try:
+        results.put(json.loads(finnet_core.run(SNAPSHOT.read_bytes(), LOSS.read_bytes()))["flags"])
+    except RuntimeError as error:
+        results.put(str(error))
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+def test_another_process_runs_or_says_why_not(method):
+    """The threads of the engine are not copied by `fork`. It has to be an error, and not a wait without an end."""
+    finnet_core.run(SNAPSHOT.read_bytes(), LOSS.read_bytes())
+    context = multiprocessing.get_context(method)
+    results = context.Queue()
+    process = context.Process(target=run_the_example, args=(results,))
+    process.start()
+    result = results.get(timeout=60)
+    process.join()
+    if method == "fork":
+        assert "spawn" in result
+    else:
+        assert result == []
 
 
 def test_ac_016_the_pyi_says_what_there_is():

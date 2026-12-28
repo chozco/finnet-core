@@ -649,8 +649,15 @@ impl<'a> Fields<'a> {
     }
 
     fn number(&self, name: &str) -> Result<f64, SpecError> {
-        let value = self.value(name).as_f64();
-        value.ok_or_else(|| self.must_be(name, "a number"))
+        let value = self.value(name);
+        let number = value.as_f64();
+        let number = number.ok_or_else(|| self.must_be(name, "a number"))?;
+        // Above 2^53 not every whole number has its place, and the run has to come back as it was.
+        let is_kept = |whole: u64| number as u128 == u128::from(whole);
+        if value.as_u64().is_some_and(|whole| !is_kept(whole)) {
+            return Err(self.must_be(name, "a number with fewer digits"));
+        }
+        Ok(number)
     }
 
     /// For JSON Schema a whole number may be written `42.0`.

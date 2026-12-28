@@ -95,7 +95,7 @@ impl From<StressError> for ReportError {
 }
 
 impl EnsembleContagionSummary {
-    /// Reads both documents and runs. The balance sheets are checked first.
+    /// Reads both documents and runs. The balance sheets are read first.
     ///
     /// # Errors
     ///
@@ -142,7 +142,7 @@ fn hexadecimal(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reconstruct::MarginSide;
+    use crate::reconstruct::{reconstruct_dense, MarginSide, Margins};
 
     #[test]
     fn ac_005_what_the_engine_says_gets_its_code() {
@@ -164,6 +164,14 @@ mod tests {
             assert_eq!(error.code(), code);
             assert!(error.to_string().starts_with(start), "{error}");
         }
+        // A chain of three banks, with fewer rounds than its dense network needs.
+        let margins = Margins::new(vec![20.0, 15.0, 0.0], vec![1.0, 19.0, 15.0]).unwrap();
+        let not_settled = reconstruct_dense(&margins, 1e-9, 1).unwrap_err();
+        assert!(
+            matches!(not_settled, ReconstructionError::NotConverged { .. }),
+            "{not_settled}"
+        );
+        assert_eq!(of(not_settled).code(), "NO_RESULT");
         let not_read = serde_json::from_str::<u8>("").unwrap_err();
         assert_eq!(ReportError::from(not_read).code(), "NO_RESULT");
     }

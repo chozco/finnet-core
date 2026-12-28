@@ -9,8 +9,8 @@ repository = "https://github.com/chozco/finnet-core"
 readme = "README.md"
 keywords = ["finance", "systemic-risk", "contagion", "networks", "stress-test"]
 categories = ["finance", "simulation", "science"]
-# What is only for Python. The fixtures stay: the hand-solved cases and the README read them.
-exclude = ["pyproject.toml", "*.pyi", "tests/python/"]
+# What is only for Python, and the test that reads it. The fixtures stay: the hand-solved cases and the README read them.
+exclude = ["pyproject.toml", "*.pyi", "tests/python/", "tests/manifest.rs"]
 
 [lib]
 name = "finnet_core"

@@ -256,3 +256,58 @@ fn ec_008_an_output_that_was_closed() {
     assert_eq!(code, "IO_ERROR");
     assert!(message.starts_with("the standard output: "), "{message}");
 }
+
+// ---- What the review found
+
+#[test]
+fn the_output_is_never_one_of_the_inputs() {
+    let folder = Folder::new("same file");
+    let balances = fs::read_to_string(SNAPSHOT).unwrap();
+    let snapshot = folder.write("balances.json", &balances);
+    let spec = folder.write("run.json", &fs::read_to_string(LOSS).unwrap());
+    // The same file with another path.
+    let around = folder.file(".").join("run.json");
+    for output in [&snapshot, &spec, &around] {
+        let mut command = cli();
+        command
+            .arg("--snapshot")
+            .arg(&snapshot)
+            .arg("--spec")
+            .arg(&spec);
+        let (code, message) = failure(&run(command.arg("--output").arg(output), b""));
+        assert_eq!(code, "CLI_USAGE", "{message}");
+        assert!(message.contains("would be lost"), "{message}");
+    }
+    assert_eq!(fs::read_to_string(&snapshot).unwrap(), balances);
+    assert_eq!(
+        fs::read_to_string(&spec).unwrap(),
+        fs::read_to_string(LOSS).unwrap()
+    );
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_said_before_running() {
+    let folder = Folder::new("no folder");
+    let output = folder.file("nothing").join("summary.json");
+    let mut command = cli();
+    // The run is wrong too, and it would be said first if it had been read.
+    command
+        .args(["--snapshot", SNAPSHOT, "--output"])
+        .arg(&output);
+    let (code, message) = failure(&run(&mut command, b"{}"));
+    assert_eq!(code, "IO_ERROR", "{message}");
+    assert!(message.starts_with(output.to_str().unwrap()), "{message}");
+}
+
+#[test]
+fn an_output_in_the_current_folder_needs_no_folder() {
+    let name = format!("cli {}.json", std::process::id());
+    let output = run(
+        cli().args(["--snapshot", SNAPSHOT, "--spec", LOSS, "--output", &name]),
+        b"",
+    );
+    let written = fs::read_to_string(&name);
+    let _ = fs::remove_file(&name);
+    assert_eq!(summary(&output), "");
+    assert!(written.unwrap().ends_with("}\n"));
+}

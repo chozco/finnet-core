@@ -41,7 +41,9 @@ except finnet_core.FinnetError as error:
     print(error.code, error.message)
 ```
 
-The balance sheets are `bytes`, because the summary carries the fingerprint of the file as it is. The run is `bytes` or `str`. What comes back is a `str` with JSON, the same bytes that the command line writes. It is not published yet: `maturin develop --release` installs it in the current environment.
+The balance sheets are `bytes`, because the summary carries the fingerprint of the file as it is. The run is `bytes` or `str`. What comes back is a `str` with JSON, the same bytes that the command line writes. The engine uses every core by itself. If you run it from several processes, start them with `"spawn"` or `"forkserver"`: one made with `fork`, the default in Linux up to Python 3.13, does not have its threads, and it is an error.
+
+It is not published yet: `maturin develop --release` installs it in the current environment.
 
 ## When there is no summary
 
