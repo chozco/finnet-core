@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use crate::contracts::{InstitutionBalance, InstitutionMarginSnapshot, SnapshotError};
 use crate::reconstruct::Margins;
 
-const SCHEMA_VERSION: &str = "1.0";
+const SCHEMA_VERSION: &str = "1.1";
 
 impl InstitutionMarginSnapshot {
     /// Checks every rule of the contract and reports the first institution of the file that breaks one.
@@ -21,6 +21,7 @@ impl InstitutionMarginSnapshot {
                 });
             }
             institution.validate_holdings()?;
+            institution.validate_parts()?;
             self.validate_identity(institution)?;
         }
         Ok(())
@@ -49,12 +50,11 @@ impl InstitutionMarginSnapshot {
                 .sha256
                 .bytes()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if self.schema_version != SCHEMA_VERSION {
+            let reason = format!("must be {SCHEMA_VERSION}, and is {}", self.schema_version);
+            return Err(SnapshotError::schema("schema_version", reason));
+        }
         let rules = [
-            (
-                self.schema_version == SCHEMA_VERSION,
-                "schema_version",
-                "must be 1.0",
-            ),
             (
                 is_date(&self.period_date),
                 "period_date",
@@ -140,6 +140,23 @@ impl InstitutionBalance {
             ("liquid_assets", self.liquid_assets),
             ("sovereign_securities", self.sovereign_securities),
             ("central_bank_securities", self.central_bank_securities),
+            ("private_credit", self.private_credit),
+            ("public_sector_loans", self.public_sector_loans),
+            ("central_bank_reserves", self.central_bank_reserves),
+            (
+                "foreign_currency_liquid_assets",
+                self.foreign_currency_liquid_assets,
+            ),
+            (
+                "foreign_currency_central_bank_reserves",
+                self.foreign_currency_central_bank_reserves,
+            ),
+            ("foreign_currency_deposits", self.foreign_currency_deposits),
+            (
+                "sovereign_securities_at_cost",
+                self.sovereign_securities_at_cost,
+            ),
+            ("central_bank_puts", self.central_bank_puts),
         ] {
             if !amount.is_finite() || amount < 0.0 {
                 return Err(invalid(
@@ -158,8 +175,11 @@ impl InstitutionBalance {
     }
 
     fn validate_holdings(&self) -> Result<(), SnapshotError> {
-        let holdings =
-            self.liquid_assets + self.sovereign_securities + self.central_bank_securities;
+        let holdings = self.liquid_assets
+            + self.sovereign_securities
+            + self.central_bank_securities
+            + self.private_credit
+            + self.public_sector_loans;
         if holdings <= self.external_assets + rounding(self.external_assets) {
             return Ok(());
         }
@@ -167,6 +187,43 @@ impl InstitutionBalance {
             institution_id: self.institution_id.clone(),
             excess: holdings - self.external_assets,
         })
+    }
+
+    /// Rules 5, 6 and 7 of the contract, in that order.
+    fn validate_parts(&self) -> Result<(), SnapshotError> {
+        let dollar_reserves = self.foreign_currency_central_bank_reserves;
+        let dollar_cash = self.foreign_currency_liquid_assets;
+        // The dollars at the central bank are in both amounts, and count once.
+        let cash = (self.central_bank_reserves - dollar_reserves) + dollar_cash;
+        let parts = [
+            (
+                "foreign_currency_deposits",
+                self.foreign_currency_deposits,
+                self.external_deposits,
+            ),
+            (
+                "sovereign_securities_at_cost",
+                self.sovereign_securities_at_cost,
+                self.sovereign_securities,
+            ),
+            (
+                "foreign_currency_central_bank_reserves",
+                dollar_reserves,
+                self.central_bank_reserves.min(dollar_cash),
+            ),
+            ("liquid_assets", cash, self.liquid_assets),
+        ];
+        match parts
+            .iter()
+            .find(|(_, part, total)| *part > total + rounding(*total))
+        {
+            Some((field, part, total)) => Err(SnapshotError::PartExceedsTotal {
+                institution_id: self.institution_id.clone(),
+                field: (*field).to_string(),
+                excess: part - total,
+            }),
+            None => Ok(()),
+        }
     }
 }
 

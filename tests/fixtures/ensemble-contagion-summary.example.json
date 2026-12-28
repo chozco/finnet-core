@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.1",
+  "engine_version": "0.1.0",
+  "debtrank_version": "bardoscia_2015",
+  "snapshot": {
+    "period_date": "2026-10-31",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "spec": {
+    "schema_version": "1.1",
+    "snapshot_date": "2026-10-31",
+    "seed": 42,
+    "ensemble_size": 1000,
+    "network": {
+      "method": "sparse",
+      "target_density": 0.04
+    },
+    "other_liabilities_rank": "pari_passu",
+    "shocks": [
+      {
+        "type": "external_asset_loss",
+        "target": {
+          "scope": "institution",
+          "institution_id": "B1"
+        },
+        "amount": 4.0
+      }
+    ],
+    "price_impact": null,
+    "exercise_central_bank_puts": null,
+    "tolerance": 1e-09,
+    "max_iterations": 10000
+  },
+  "replicas": {
+    "requested": 1000,
+    "completed": 1000,
+    "failed": 0
+  },
+  "network": {
+    "active_institutions": 3,
+    "density": {
+      "p02_5": 0.3333333333333333,
+      "median": 0.3333333333333333,
+      "p97_5": 0.3333333333333333
+    },
+    "reciprocity": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "replicas_at_minimum_density": 1000,
+    "interbank_gap_ratio": 0.0
+  },
+  "direct": {
+    "insolvent_before_shock": 0,
+    "initial_loss_ratio": 0.18181818181818182
+  },
+  "liquidity": {
+    "fire_sale_loss_ratio": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "fire_sale_loss_ratio_at_book": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "fraction_sold": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "price_change": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "puts_exercised_ratio": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "institutions_short_of_cash": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "funding_cut_unpaid_ratio": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    }
+  },
+  "contagion": {
+    "debtrank_ratio": {
+      "p02_5": 0.7727272727272727,
+      "median": 0.7727272727272727,
+      "p97_5": 0.7727272727272727
+    },
+    "defaults": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    },
+    "any_default_share": 0.0,
+    "unpaid_interbank_ratio": {
+      "p02_5": 0.0,
+      "median": 0.0,
+      "p97_5": 0.0
+    }
+  },
+  "groups": [
+    {
+      "institution_group": "Sintético",
+      "institutions": 3,
+      "initial_loss_ratio": 0.18181818181818182,
+      "fire_sale_loss_ratio": {
+        "p02_5": 0.0,
+        "median": 0.0,
+        "p97_5": 0.0
+      },
+      "debtrank_ratio": {
+        "p02_5": 0.7727272727272727,
+        "median": 0.7727272727272727,
+        "p97_5": 0.7727272727272727
+      },
+      "defaults": {
+        "p02_5": 0.0,
+        "median": 0.0,
+        "p97_5": 0.0
+      }
+    }
+  ],
+  "convergence": {
+    "unconverged_replicas": 0,
+    "max_error_vs_total": 0.0,
+    "max_error_vs_own_margin": 0.0,
+    "institutions_below_floor": 0,
+    "max_residual": 0.0
+  },
+  "flags": []
+}

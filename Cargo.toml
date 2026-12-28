@@ -29,3 +29,7 @@ pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
 
 [dev-dependencies]
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+
+# The property tests solve tens of thousands of networks. The checks for overflow stay on.
+[profile.test]
+opt-level = 2

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "period_date": "2026-10-31",
   "currency": "ARS",
   "amount_unit": 1000,
@@ -22,7 +22,15 @@
       "equity": 5.0,
       "liquid_assets": 20.0,
       "sovereign_securities": 10.0,
-      "central_bank_securities": 0.0
+      "central_bank_securities": 0.0,
+      "private_credit": 60.0,
+      "public_sector_loans": 5.0,
+      "central_bank_reserves": 8.0,
+      "foreign_currency_liquid_assets": 5.0,
+      "foreign_currency_central_bank_reserves": 3.0,
+      "foreign_currency_deposits": 15.0,
+      "sovereign_securities_at_cost": 6.0,
+      "central_bank_puts": 4.0
     },
     {
       "institution_id": "B2",
@@ -35,7 +43,15 @@
       "equity": 7.0,
       "liquid_assets": 20.0,
       "sovereign_securities": 10.0,
-      "central_bank_securities": 5.0
+      "central_bank_securities": 5.0,
+      "private_credit": 50.0,
+      "public_sector_loans": 0.0,
+      "central_bank_reserves": 10.0,
+      "foreign_currency_liquid_assets": 6.0,
+      "foreign_currency_central_bank_reserves": 4.0,
+      "foreign_currency_deposits": 18.0,
+      "sovereign_securities_at_cost": 0.0,
+      "central_bank_puts": 12.0
     },
     {
       "institution_id": "B3",
@@ -48,7 +64,15 @@
       "equity": 10.0,
       "liquid_assets": 20.0,
       "sovereign_securities": 10.0,
-      "central_bank_securities": 0.0
+      "central_bank_securities": 0.0,
+      "private_credit": 65.0,
+      "public_sector_loans": 2.0,
+      "central_bank_reserves": 12.0,
+      "foreign_currency_liquid_assets": 4.0,
+      "foreign_currency_central_bank_reserves": 2.0,
+      "foreign_currency_deposits": 20.0,
+      "sovereign_securities_at_cost": 10.0,
+      "central_bank_puts": 0.0
     }
   ]
 }
