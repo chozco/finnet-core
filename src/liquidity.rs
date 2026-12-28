@@ -4,6 +4,7 @@ use crate::clearing::{owed_to_others, Limits};
 use crate::contracts::InstitutionMarginSnapshot;
 use crate::reconstruct::{ReconstructedNetwork, MARGIN_FLOOR};
 use crate::shocks::AfterShocks;
+use crate::snapshot::rounding;
 use crate::spec::{Shock, StressSpec};
 use crate::stress::{Channel, ChannelError};
 
@@ -54,6 +55,16 @@ pub(crate) struct Settled {
     pub(crate) of_the_cut: f64,
 }
 
+impl Settled {
+    /// How much money is between two ways of paying.
+    fn distance_to(&self, other: &Self, after_haircut: f64) -> f64 {
+        let securities = (other.sold - self.sold).abs() + (other.put - self.put).abs();
+        securities * after_haircut
+            + (other.to_depositors - self.to_depositors).abs()
+            + (other.of_the_cut - self.of_the_cut).abs()
+    }
+}
+
 /// What all the banks do on one network.
 #[derive(Debug)]
 pub(crate) struct Liquidity {
@@ -66,7 +77,7 @@ pub(crate) struct Liquidity {
     /// The part of the error accepted in each bank that does not depend on it: a share of what everybody has to pay. The
     /// total of the network is no use here, because nobody may owe anything to other banks.
     floor: f64,
-    /// The largest error of a bank, as a share of what it has to pay.
+    /// The largest error of a bank, as a share of what it has to pay. It is never above the tolerance.
     pub(crate) max_residual: f64,
 }
 
@@ -85,8 +96,11 @@ impl Liquidity {
 
 /// The sales, the price and what is paid of the cut, that hold for every bank at once.
 ///
-/// It starts with nothing sold and the whole cut paid. Each round sells the same or more and pays the same or less, so if
-/// there is more than one solution it gives the one with the fewest sales and the most payments.
+/// It starts with nothing sold and everything paid. Each round sells the same or more and pays the same or less, so if there
+/// is more than one solution it goes to the one with the fewest sales and the most payments.
+///
+/// It stops with each bank missing its own equation by a share `tolerance` of what it has to pay at most. The answer is not
+/// always that close: if a little more to pay would sink the price, it may stop just before that.
 pub(crate) fn liquidity(
     network: &ReconstructedNetwork,
     banks: &[AfterShocks],
@@ -100,9 +114,11 @@ pub(crate) fn liquidity(
         .zip(&cuts)
         .map(|(bank, cut)| bank.withdrawn_pesos + bank.withdrawn_dollars + cut)
         .collect();
-    let mut settled: Vec<Settled> = cuts
+    let mut settled: Vec<Settled> = banks
         .iter()
-        .map(|cut| Settled {
+        .zip(&cuts)
+        .map(|(bank, cut)| Settled {
+            to_depositors: bank.withdrawn_pesos + bank.withdrawn_dollars,
             of_the_cut: *cut,
             ..Settled::default()
         })
@@ -112,26 +128,30 @@ pub(crate) fn liquidity(
     loop {
         let fall = prices.fall(settled.iter().map(|bank| bank.sold).sum());
         let collected = collect(network, &owed, &settled);
-        let next: Vec<Settled> = (0..banks.len())
-            .map(|i| settle(&banks[i], prices.after_haircut, fall, collected[i], cuts[i]))
-            .collect();
+        let mut next = settled.clone();
         let (mut max_residual, mut is_met) = (0.0_f64, true);
-        for (i, (now, next)) in settled.iter().zip(&next).enumerate() {
-            let securities = (next.sold - now.sold).abs() + (next.put - now.put).abs();
-            let error =
-                securities * prices.after_haircut + (next.of_the_cut - now.of_the_cut).abs();
-            is_met &= error <= limits.tolerance * demanded[i] + floor;
-            if demanded[i] > 0.0 {
-                max_residual = max_residual.max(error / demanded[i]);
+        for (i, bank) in banks.iter().enumerate() {
+            let now = settled[i];
+            let then = settle(bank, prices.after_haircut, fall, collected[i], cuts[i]);
+            let error = now.distance_to(&then, prices.after_haircut);
+            // A bank that is close enough stays where it is. If it moved while others settle, how long they take would
+            // decide what it pays, even if they have nothing to do with it.
+            if error > limits.tolerance * demanded[i] + floor {
+                is_met = false;
+                next[i] = then;
+            }
+            // Over the smallest amount that counts, if the bank has to pay less than that.
+            let amount = demanded[i] + floor / limits.tolerance;
+            if amount > 0.0 {
+                max_residual = max_residual.max(error / amount);
             }
         }
-        settled = next;
         if is_met {
             return Ok(Liquidity {
-                fall: prices.fall(settled.iter().map(|bank| bank.sold).sum()),
-                collected: collect(network, &owed, &settled),
                 settled,
+                collected,
                 demanded,
+                fall,
                 floor,
                 max_residual,
             });
@@ -144,6 +164,7 @@ pub(crate) fn liquidity(
             });
         }
         iterations += 1;
+        settled = next;
     }
 }
 
@@ -170,6 +191,7 @@ fn settle(bank: &AfterShocks, after_haircut: f64, fall: f64, collected: f64, cut
         puts: bank.puts,
         after_haircut,
         price: after_haircut * (1.0 - fall),
+        nothing: rounding(bank.size + collected + cut),
         settled: Settled::default(),
     };
     let (mut pesos, mut dollars) = (bank.pesos, bank.dollars);
@@ -213,37 +235,42 @@ struct Holdings {
     puts: f64,
     after_haircut: f64,
     price: f64,
+    /// A shortage up to this is only rounding, and nothing is sold for it. A tiny sale is not harmless: the network can make it
+    /// grow, and if the price is 0 everything goes.
+    nothing: f64,
     settled: Settled,
 }
 
 impl Holdings {
     /// The central bank pays the price after the haircut, and only pesos.
     fn use_puts(&mut self, missing: &mut f64) {
-        let given = raise(missing, self.after_haircut, self.puts.min(self.securities));
+        let most = self.puts.min(self.securities);
+        let given = self.raise(missing, self.after_haircut, most);
         self.puts -= given;
         self.securities -= given;
         self.settled.put += given;
     }
 
     fn sell(&mut self, missing: &mut f64) {
-        let given = raise(missing, self.price, self.securities);
+        let given = self.raise(missing, self.price, self.securities);
         self.securities -= given;
         self.settled.sold += given;
     }
-}
 
-/// Gives up securities for what is missing, and says how many. If they are not worth enough, all of them, even for nothing.
-fn raise(missing: &mut f64, price: f64, securities: f64) -> f64 {
-    if *missing <= 0.0 {
-        return 0.0;
-    }
-    if *missing < price * securities {
-        let given = (*missing / price).min(securities);
-        *missing = 0.0;
-        given
-    } else {
-        *missing -= price * securities;
-        securities
+    /// Gives up securities for what is missing, and says how many. If they are not worth enough, all of them, even for nothing.
+    fn raise(&self, missing: &mut f64, price: f64, securities: f64) -> f64 {
+        if *missing <= self.nothing {
+            *missing = 0.0;
+            return 0.0;
+        }
+        if *missing < price * securities {
+            let given = (*missing / price).min(securities);
+            *missing = 0.0;
+            given
+        } else {
+            *missing -= price * securities;
+            securities
+        }
     }
 }
 
@@ -648,5 +675,139 @@ mod tests {
         let solved = solve(&case);
         assert_eq!(solved.demanded, [0.0, 0.0, 33.0, 0.0]);
         assert_eq!(solved.collected[2], 0.0);
+    }
+
+    // ---- What the review found
+
+    /// Banks without securities that have this many pesos, and what each one has to pay them for.
+    fn bank(pesos: f64, withdrawn_pesos: f64) -> AfterShocks {
+        AfterShocks {
+            pesos,
+            withdrawn_pesos,
+            cut: 1.0,
+            ..AfterShocks::default()
+        }
+    }
+
+    const NOTHING_TO_SELL: Prices = Prices {
+        after_haircut: 1.0,
+        impact: 0.0,
+        securities: 0.0,
+    };
+
+    fn within(tolerance: f64) -> Limits {
+        Limits {
+            tolerance,
+            ..LIMITS
+        }
+    }
+
+    #[test]
+    fn what_is_returned_is_what_was_checked() {
+        // A owes a million to B and 10,000 to the external node, and B owes 1 to A. Nobody has cash, so in the end nobody pays.
+        let network = network(2, &[(0, 1, 1e6), (0, 2, 1e4), (1, 0, 1.0)]);
+        let banks = [bank(0.0, 0.0), bank(0.0, 0.0)];
+        for tolerance in [1e-6, 1e-9] {
+            let solved = liquidity(&network, &banks, &NOTHING_TO_SELL, within(tolerance)).unwrap();
+            for (i, settled) in solved.settled.iter().enumerate() {
+                let next = settle(
+                    &banks[i],
+                    1.0,
+                    solved.fall,
+                    solved.collected[i],
+                    solved.demanded[i],
+                );
+                let error = (settled.of_the_cut - next.of_the_cut).abs();
+                let allowance = tolerance * solved.demanded[i] + solved.floor;
+                assert!(error <= allowance, "{tolerance}: {settled:?}, {next:?}");
+            }
+            assert!(solved.max_residual <= tolerance);
+        }
+    }
+
+    #[test]
+    fn a_bank_that_is_close_enough_does_not_move_while_others_settle() {
+        // Two pairs that have nothing to do with each other. The first one is short of less than the tolerance.
+        let network = network(4, &[(0, 1, 1e3), (1, 0, 1e3), (2, 3, 1e3), (3, 2, 1e3)]);
+        for missing in [0.0, 0.2, 2.0] {
+            let banks = [
+                bank(9.9995, 10.0),
+                bank(10.0001, 10.0),
+                bank(10.0 - missing, 10.0),
+                bank(10.0, 10.0),
+            ];
+            // The second pair needs a round for each 0.2 of its 2,000.
+            let limits = Limits {
+                max_iterations: 100_000,
+                ..within(1e-6)
+            };
+            let solved = liquidity(&network, &banks, &NOTHING_TO_SELL, limits).unwrap();
+            assert_eq!(solved.settled[0].of_the_cut, 1e3, "{missing}");
+            assert_eq!(solved.settled[1].of_the_cut, 1e3, "{missing}");
+            assert!(
+                !solved.is_short(0, 1e-6) && !solved.is_short(1, 1e-6),
+                "{missing}"
+            );
+            assert_eq!(solved.is_short(2, 1e-6), missing > 0.0);
+        }
+    }
+
+    #[test]
+    fn ac_009_rounding_does_not_make_a_bank_sell() {
+        // 0.7 and 0.2 that are freed do not add up to 0.9 in binary. With a price of 0 it would sell everything.
+        for (pesos, after_haircut) in [(0.7 + 0.2, 1.0), (0.7 + 0.2, 0.0)] {
+            assert!(pesos < 0.9);
+            let bank = AfterShocks {
+                securities: 10.0,
+                puts: 5.0,
+                size: 0.9,
+                ..bank(pesos, 0.9)
+            };
+            let settled = settle(&bank, after_haircut, 0.0, 0.0, 0.0);
+            assert_eq!((settled.sold, settled.put), (0.0, 0.0));
+            assert_eq!(settled.to_depositors, 0.9);
+            // The amounts that the pesos come from may be much larger than them.
+            let bank = AfterShocks {
+                size: 1e9,
+                pesos: 0.9 - 1e-7,
+                ..bank
+            };
+            assert_eq!(settle(&bank, after_haircut, 0.0, 0.0, 0.0).sold, 0.0);
+        }
+    }
+
+    #[test]
+    fn the_floor_is_a_share_of_what_everybody_pays_also_to_stop() {
+        // The first one sells everything in the end. The second one pays 10^14 with its cash, so what the first one does is
+        // too little to count, and the residual says so.
+        let seller = AfterShocks {
+            securities: 2.0,
+            ..bank(0.0, 1.0)
+        };
+        let prices = Prices {
+            after_haircut: 1.0,
+            impact: 0.6,
+            securities: 2.0,
+        };
+        let solve = |large: f64| {
+            let banks = [seller.clone(), bank(large, large)];
+            liquidity(&network(2, &[]), &banks, &prices, within(1e-9)).unwrap()
+        };
+        assert_eq!(solve(0.0).settled[0].sold, 2.0);
+        let solved = solve(1e14);
+        assert!(solved.settled[0].sold < 2.0, "{:?}", solved.settled);
+        assert!(solved.max_residual <= 1e-9, "{}", solved.max_residual);
+    }
+
+    #[test]
+    fn the_price_does_not_go_below_zero() {
+        // The contract accepts an impact a hair above 100 %.
+        let prices = Prices {
+            after_haircut: 1.0,
+            impact: 1.0 + f64::EPSILON,
+            securities: 100.0,
+        };
+        assert_eq!(prices.fall(100.0), 1.0);
+        assert_eq!(prices.fall(50.0), 0.5 * (1.0 + f64::EPSILON));
     }
 }

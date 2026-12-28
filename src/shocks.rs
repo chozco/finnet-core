@@ -24,6 +24,8 @@ pub(crate) struct AfterShocks {
     pub(crate) withdrawn_dollars: f64,
     /// The share of its interbank debt that is not renewed.
     pub(crate) cut: f64,
+    /// The largest of the amounts that its cash and its withdrawals come from, to know what is only rounding.
+    pub(crate) size: f64,
 }
 
 /// One per institution, in the order of the balance sheets.
@@ -195,6 +197,9 @@ impl Taken {
                 * (institution.external_deposits - foreign_deposits),
             withdrawn_dollars: self.dollars.fraction * foreign_deposits,
             cut: self.cut,
+            size: institution.liquid_assets
+                + institution.central_bank_securities
+                + institution.external_deposits,
         }
     }
 }

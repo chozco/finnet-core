@@ -665,6 +665,20 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_error_includes_the_one_of_the_liquidity() {
+        // Nobody owes anything to other banks and nobody has losses of its own, so it is the only one that is not 0.
+        let case = liquidity_case("D1");
+        let limits = Limits {
+            tolerance: 1e-6,
+            ..LIMITS
+        };
+        let banks = Banks::new(&case.snapshot(), &case.spec());
+        let outcome = banks.outcome(&case.network(), limits).unwrap();
+        let residual = outcome.max_residual;
+        assert!(residual > 0.0 && residual <= 1e-6, "{residual}");
+    }
+
+    #[test]
     fn a_calculation_of_the_liquidity_that_does_not_settle_is_an_error() {
         let case = liquidity_case("D1");
         let limits = Limits {
