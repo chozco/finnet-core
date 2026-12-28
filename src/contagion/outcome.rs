@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 
-use crate::clearing::{clear, owed_to_others, Books, Clearing, Limits};
+use super::clearing::{clear, owed_to_others, Books, Clearing, Limits};
+use super::debtrank::debtrank;
+use super::liquidity::{liquidity, Liquidity, Prices};
+use super::shocks::{after_shocks, AfterShocks};
+use super::ChannelError;
 use crate::contract::{InstitutionMarginSnapshot, LiabilitiesRank, StressSpec};
-use crate::debtrank::debtrank;
-use crate::liquidity::{liquidity, Liquidity, Prices};
 use crate::reconstruction::{ReconstructedNetwork, MARGIN_FLOOR};
-use crate::shocks::{after_shocks, AfterShocks};
-use crate::stress::ChannelError;
 
 /// The banks before the shocks and right after them. It is the same for every network.
 #[derive(Debug)]
@@ -974,7 +974,7 @@ mod tests {
         }
 
         fn config() -> ProptestConfig {
-            let regressions = "src/outcome.proptest-regressions";
+            let regressions = "src/contagion/outcome.proptest-regressions";
             ProptestConfig {
                 cases: 10_000,
                 failure_persistence: Some(Box::new(FileFailurePersistence::Direct(regressions))),
@@ -1080,10 +1080,10 @@ mod tests {
                 let (banks, network) = (Banks::new(&case.snapshot(), &case.spec()), case.network());
                 let Ok(best) = liquidity(&network, &banks.after, &banks.prices, LIMITS) else { return Ok(()) };
                 // From the other end: everything sold and nothing paid.
-                let Some(other) = crate::liquidity::from_the_other_end(&network, &banks.after, &banks.prices, 5_000) else {
+                let Some(other) = crate::contagion::liquidity::from_the_other_end(&network, &banks.after, &banks.prices, 5_000) else {
                     return Ok(());
                 };
-                let sold = |settled: &[crate::liquidity::Settled]| settled.iter().map(|bank| bank.sold).sum::<f64>();
+                let sold = |settled: &[crate::contagion::liquidity::Settled]| settled.iter().map(|bank| bank.sold).sum::<f64>();
                 prop_assert!(sold(&best.settled) <= sold(&other) + 1e-6);
                 for (best, other) in best.settled.iter().zip(&other) {
                     prop_assert!(best.of_the_cut >= other.of_the_cut - 1e-6, "{best:?} {other:?}");

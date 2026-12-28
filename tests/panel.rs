@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use finnet_core::contagion::StressRun;
 use finnet_core::contract::{Band, InstitutionMarginSnapshot, NetworkMethod, StressSpec};
 use finnet_core::reconstruction::{
     reconstruct_dense, Margins, NetworkFigures, NetworkSampler, NetworkSettings,
 };
-use finnet_core::stress::StressRun;
 use serde_json::{json, Value};
 
 const TOLERANCE: f64 = 1e-9;

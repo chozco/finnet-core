@@ -1,10 +1,10 @@
 //! The channel before the other two: how each bank gets the cash that it has to pay, and how far the price falls because of it.
 
-use crate::clearing::{owed_to_others, Limits};
+use super::clearing::{owed_to_others, Limits};
+use super::shocks::AfterShocks;
+use super::{Channel, ChannelError};
 use crate::contract::{rounding, InstitutionMarginSnapshot, Shock, StressSpec};
 use crate::reconstruction::{ReconstructedNetwork, MARGIN_FLOOR};
-use crate::shocks::AfterShocks;
-use crate::stress::{Channel, ChannelError};
 
 /// What decides the price of public debt. It is the same for every network.
 #[derive(Debug, Clone, PartialEq)]
@@ -320,11 +320,11 @@ pub(crate) fn from_the_other_end(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contagion::shocks::after_shocks;
     use crate::contract::PriceImpact;
     use crate::hand_solved::{
         assert_close, liquidity_case, liquidity_cases, network, LiquidityCase, LIMITS,
     };
-    use crate::shocks::after_shocks;
 
     fn after(case: &LiquidityCase) -> Vec<AfterShocks> {
         after_shocks(&case.snapshot(), &case.shocks, case.uses_puts)

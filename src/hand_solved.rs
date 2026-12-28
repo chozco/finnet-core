@@ -2,7 +2,7 @@
 //!
 //! Every expected value is the fraction of that document.
 
-use crate::clearing::{Books, Limits};
+use crate::contagion::{Books, Limits};
 use crate::contract::LiabilitiesRank::{self, PariPassu, Senior};
 use crate::contract::{
     DepositCurrency, InstitutionBalance, InstitutionMarginSnapshot, LossSize, NetworkMethod,

@@ -1,17 +1,16 @@
 //! A run of the stress test: the shocks, the sales and the two channels on every network of the set, and the summary.
 
-use std::fmt;
-
 use thiserror::Error;
 
-use crate::clearing::Limits;
+use super::clearing::Limits;
+use super::groups::{join_small, Group};
+use super::outcome::{Banks, NetworkOutcome};
+use super::ChannelError;
 use crate::contract::{
     Band, ContagionSummary, ConvergenceSummary, DirectSummary, Flag, GroupSummary,
     InstitutionMarginSnapshot, LiquiditySummary, ReplicaCounts, SnapshotError, SpecError,
     StressConvergence, StressSpec, StressSummary,
 };
-use crate::groups::{join_small, Group};
-use crate::outcome::{Banks, NetworkOutcome};
 use crate::reconstruction::{
     EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings, ReconstructionError,
 };
@@ -23,39 +22,6 @@ const WIDE_GAP: f64 = 0.25;
 pub const MAX_INSTITUTIONS: usize = 2_000;
 /// The most banks times networks: what is kept of each bank on each network is about 40 bytes.
 const MOST_OUTCOMES: usize = 50_000_000;
-
-/// One of the calculations that follow the shock, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Channel {
-    Liquidity,
-    Payments,
-    DebtRank,
-}
-
-impl fmt::Display for Channel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Liquidity => "the liquidity",
-            Self::Payments => "the payments",
-            Self::DebtRank => "DebtRank",
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Error)]
-#[non_exhaustive]
-pub enum ChannelError {
-    #[error(
-        "{channel} did not settle after {iterations} iterations: a bank was off by {residual}"
-    )]
-    NotConverged {
-        channel: Channel,
-        iterations: usize,
-        /// The largest error of a bank, as a share of its own amount.
-        residual: f64,
-    },
-}
 
 /// Why one network of the set gave no result. The others are not affected.
 #[derive(Debug, Clone, PartialEq, Error)]

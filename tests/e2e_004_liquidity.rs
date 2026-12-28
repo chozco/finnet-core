@@ -8,10 +8,10 @@ mod cash;
 
 use banks::{bank, chain, loss_of, read, run_of, snapshot};
 use cash::{cut, withdrawal};
+use finnet_core::contagion::{StressError, StressRun};
 use finnet_core::contract::{
     Band, Flag, InstitutionBalance, InstitutionMarginSnapshot, StressSpec, StressSummary,
 };
-use finnet_core::stress::{StressError, StressRun};
 use serde_json::{json, Value};
 
 const SNAPSHOT: &str = include_str!("fixtures/institution-margin-snapshot.example.json");

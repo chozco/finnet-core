@@ -5,12 +5,12 @@
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::contagion::{check_size, StressError, StressRun};
 use crate::contract::{
     EnsembleContagionSummary, InstitutionMarginSnapshot, SnapshotError, SnapshotReference,
     SpecError, StressSpec,
 };
 use crate::reconstruction::ReconstructionError;
-use crate::stress::{check_size, StressError, StressRun};
 
 /// Why there is no summary. Its text starts with the document that is wrong, if it is one.
 #[derive(Debug, Error)]

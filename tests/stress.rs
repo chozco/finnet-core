@@ -7,12 +7,12 @@ mod cash;
 
 use banks::{bank, chain, loss_of, read, run_of, snapshot};
 use cash::{cut, withdrawal};
+use finnet_core::contagion::{Channel, ChannelError, NetworkFailure, StressError, StressRun};
 use finnet_core::contract::{
     Band, Flag, GroupSummary, InstitutionBalance, InstitutionMarginSnapshot, StressSpec,
     StressSummary,
 };
 use finnet_core::reconstruction::ReconstructionError;
-use finnet_core::stress::{Channel, ChannelError, NetworkFailure, StressError, StressRun};
 use serde_json::{json, Value};
 
 const EXAMPLE: &str = include_str!("fixtures/ensemble-contagion-summary.example.json");
