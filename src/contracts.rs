@@ -205,33 +205,3 @@ fn whole_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Er
         serde::de::Error::custom(format!("{number} is not a whole number, 0 or more"))
     })
 }
-
-/// Exogenous stress shock applied to external assets or deposits.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NodeShock {
-    pub node_index: usize,
-    pub external_asset_loss: f64,
-}
-
-/// Versioned cross-repo specification for a deterministic stress test run.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StressSpec {
-    pub schema_version: String,
-    pub snapshot_date: String,
-    pub seed: u64,
-    pub ensemble_size: usize,
-    pub target_density: Option<f64>,
-    pub max_iterations: usize,
-    pub tolerance: f64,
-    pub shocks: Vec<NodeShock>,
-}
-
-/// Per-run systemic outcome under both Eisenberg-Noe and DebtRank.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ContagionOutcome {
-    pub clearing_payments: Vec<f64>,
-    pub defaulted_count: usize,
-    pub total_shortfall: f64,
-    pub debtrank_stress: Vec<f64>,
-    pub system_debtrank_loss_ratio: f64,
-}
