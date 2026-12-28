@@ -22,7 +22,7 @@ const WIDE_GAP: f64 = 0.25;
 /// error.
 pub const MAX_INSTITUTIONS: usize = 2_000;
 /// The most banks times networks: what is kept of each bank on each network is about 40 bytes.
-const MOST_OUTCOMES: usize = 100_000_000;
+const MOST_OUTCOMES: usize = 50_000_000;
 
 /// One of the calculations that follow the shock, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +92,23 @@ pub enum StressError {
     },
 }
 
+/// What the contract accepts and the engine cannot take.
+pub(crate) fn check_size(snapshot: &InstitutionMarginSnapshot) -> Result<(), SnapshotError> {
+    let error = |reason: &str| Err(SnapshotError::schema("institutions", reason));
+    let institutions = &snapshot.institutions;
+    if institutions.len() > MAX_INSTITUTIONS {
+        return error("are more than the engine can take");
+    }
+    let amounts = institutions.iter();
+    let everything: f64 = amounts
+        .map(|i| i.external_assets + i.interbank_assets_total + i.equity.abs())
+        .sum();
+    if !everything.is_finite() {
+        return error("their amounts are too large to add up");
+    }
+    Ok(())
+}
+
 /// A run that is ready: everything that can be wrong with it was already checked.
 #[derive(Debug)]
 pub struct StressRun {
@@ -110,19 +127,8 @@ impl StressRun {
         snapshot: &InstitutionMarginSnapshot,
         spec: &StressSpec,
     ) -> Result<Self, StressError> {
-        let too_much = "are more than the engine can take";
-        if snapshot.institutions.len() > MAX_INSTITUTIONS {
-            return Err(SnapshotError::schema("institutions", too_much).into());
-        }
+        check_size(snapshot)?;
         let margins = snapshot.margins()?;
-        let amounts = snapshot.institutions.iter();
-        let everything: f64 = amounts
-            .map(|i| i.external_assets + i.interbank_assets_total + i.equity.abs())
-            .sum();
-        if !everything.is_finite() {
-            let reason = "their amounts are too large to add up";
-            return Err(SnapshotError::schema("institutions", reason).into());
-        }
         spec.validate()?;
         spec.validate_against(snapshot)?;
         let outcomes = snapshot

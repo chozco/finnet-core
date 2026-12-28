@@ -1,5 +1,6 @@
 //! The criteria of plan 005 from end to end, through the command line. The ones of Python (AC-004 and AC-012 to AC-016) are in
-//! `tests/python`, on the installed wheel; the ones of the package (AC-018 and AC-019), in `tests/manifest.rs`.
+//! `tests/python`, on the installed wheel; what `tests/manifest.rs` reads of the package
+//! (AC-018 and AC-019) is checked by hand with the commands of the quickstart.
 
 use std::fs;
 use std::path::PathBuf;

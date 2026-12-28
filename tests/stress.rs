@@ -574,10 +574,10 @@ fn ec_007_what_does_not_fit_in_memory_is_an_error() {
     let error = run(many.clone(), &run_of(json!([]))).unwrap_err();
     assert!(error.to_string().starts_with("institutions: "), "{error}");
     let mut spec = run_of(json!([]));
-    spec["ensemble_size"] = json!(50_001);
+    spec["ensemble_size"] = json!(25_001);
     let error = StressRun::new(&snapshot(many[..2_000].to_vec()), &read(&spec)).unwrap_err();
     assert!(error.to_string().starts_with("ensemble_size: "), "{error}");
-    spec["ensemble_size"] = json!(50_000);
+    spec["ensemble_size"] = json!(25_000);
     assert!(StressRun::new(&snapshot(many[..2_000].to_vec()), &read(&spec)).is_ok());
 }
 
@@ -878,7 +878,7 @@ mod properties {
         #[test]
         fn sc_002_a_run_on_the_banks_adds_up(
             (banks, parts) in (market(), prop::collection::vec(prop::collection::vec(0.0..1.0, 6), 12)),
-            leaves in 0.001..=1.0, cut_off in 0.001..=1.0, impact in 0.0..=1.0, puts in any::<bool>(),
+            leaves in 0.001..=1.0, cut_off in 0.001..=1.0, impact in 0.0..=1.0_f64, puts in any::<bool>(),
         ) {
             let banks: Vec<InstitutionBalance> = banks.into_iter().zip(parts).map(|(bank, part)| InstitutionBalance {
                 private_credit: 0.0,

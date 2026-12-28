@@ -9,7 +9,7 @@ use thiserror::Error;
 use crate::contracts::{InstitutionMarginSnapshot, SnapshotError};
 use crate::reconstruct::ReconstructionError;
 use crate::spec::{SpecError, StressSpec};
-use crate::stress::{StressError, StressRun, StressSummary};
+use crate::stress::{check_size, StressError, StressRun, StressSummary};
 
 /// The `EnsembleContagionSummary` 1.1: the result of a run, with what is needed to repeat it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -95,7 +95,7 @@ impl From<StressError> for ReportError {
 }
 
 impl EnsembleContagionSummary {
-    /// Reads both documents and runs. The balance sheets are read first.
+    /// Reads both documents and runs. Everything that can be wrong with the balance sheets is said before reading the run.
     ///
     /// # Errors
     ///
@@ -103,6 +103,7 @@ impl EnsembleContagionSummary {
     pub fn of(snapshot: &[u8], spec: &[u8]) -> Result<Self, ReportError> {
         let sha256 = hexadecimal(&Sha256::digest(snapshot));
         let snapshot = InstitutionMarginSnapshot::from_json(text_of("snapshot", snapshot)?)?;
+        check_size(&snapshot)?;
         let spec = StressSpec::from_json(text_of("spec", spec)?)?;
         let result = StressRun::new(&snapshot, &spec)?.run()?;
         Ok(Self {

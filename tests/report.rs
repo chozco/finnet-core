@@ -56,6 +56,17 @@ fn assert_close(found: &Value, expected: &Value, path: &str) {
     }
 }
 
+/// Every field of a document in the order in which it is written, which reading it as JSON would lose.
+fn names_in_order(text: &str) -> Vec<&str> {
+    let parts: Vec<&str> = text.split('"').collect();
+    let is_name = |after: &str| after.trim_start().starts_with(':');
+    let texts = (1..parts.len()).step_by(2);
+    texts
+        .filter(|i| is_name(parts[i + 1]))
+        .map(|i| parts[i])
+        .collect()
+}
+
 #[test]
 fn ac_001_the_summary_of_the_example() {
     let text = report(balances().as_bytes(), LOSS.as_bytes()).unwrap();
@@ -66,33 +77,9 @@ fn ac_001_the_summary_of_the_example() {
     let sha256 = "3efa0eea7ac02361b86c8e9e4b311a9a91e909942631670759b14747049a07ea";
     expected["snapshot"]["sha256"] = json!(sha256);
     let found: Value = serde_json::from_str(&text).unwrap();
-    // The errors of the calculation are not a figure of the example.
-    expected["convergence"] = found["convergence"].clone();
     assert_close(&found, &expected, "summary");
 
-    // The order of the fields, at the first level and inside the envelope.
-    let mut last = 0;
-    for field in [
-        "schema_version",
-        "engine_version",
-        "debtrank_version",
-        "snapshot",
-        "period_date",
-        "sha256",
-        "spec",
-        "snapshot_date",
-        "replicas",
-        "network",
-        "direct",
-        "liquidity",
-        "contagion",
-        "groups",
-        "convergence",
-        "flags",
-    ] {
-        let place = text[last..].find(&format!("\"{field}\":"));
-        last += place.unwrap_or_else(|| panic!("{field} is out of place: {text}"));
-    }
+    assert_eq!(names_in_order(&text), names_in_order(SUMMARY));
 }
 
 #[test]
@@ -207,6 +194,14 @@ fn ac_005_the_balance_sheet_goes_first() {
     assert!(message.starts_with("snapshot: "), "{message}");
     let (_, message) = error_of(SNAPSHOT.as_bytes(), b"{}");
     assert!(message.starts_with("spec: "), "{message}");
+    // Also what only the engine cannot take.
+    let large = vec![bank("A", 9e307, 1.0, 0.0, 0.0); 3];
+    let many = vec![bank("A", 10.0, 1.0, 0.0, 0.0); 2_001];
+    for banks in [large, many] {
+        let balances = serde_json::to_vec(&snapshot(banks)).unwrap();
+        let (_, message) = error_of(&balances, b"{}");
+        assert!(message.starts_with("snapshot: institutions: "), "{message}");
+    }
 }
 
 #[test]

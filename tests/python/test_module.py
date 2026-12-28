@@ -129,6 +129,8 @@ def test_ac_014_the_error_has_code_and_message():
     # Half of a character is not UTF-8, and Python lets a text have it.
     error = error_of(SNAPSHOT.read_bytes(), "\ud800")
     assert (error.code, error.message) == ("SCHEMA_INVALID", "spec: document: is not UTF-8")
+    # And the balance sheets go first.
+    assert error_of(b"{", "\ud800").message.startswith("snapshot: ")
 
 
 def test_ac_014_it_survives_pickle():
@@ -188,6 +190,11 @@ def test_ac_016_the_pyi_says_what_there_is():
     assert variables == {"__version__"}
     arguments = [argument.arg for argument in declared["run"].args.args]
     assert list(inspect.signature(finnet_core.run).parameters) == arguments
+    signature = ast.unparse(declared["run"]).splitlines()[0]
+    assert signature == "def run(snapshot: bytes, spec: bytes | str) -> str:"
+    # The types that `test_ac_014_the_error_has_code_and_message` finds in it.
+    of_the_error = [ast.unparse(node) for node in declared["FinnetError"].body if isinstance(node, ast.AnnAssign)]
+    assert of_the_error == ["code: str", "message: str"]
     attributes = {node.target.id for node in declared["FinnetError"].body if isinstance(node, ast.AnnAssign)}
     assert attributes == set(vars(error_of(b"{", "{}")))
 

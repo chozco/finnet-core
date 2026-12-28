@@ -37,11 +37,9 @@ fn run(py: Python<'_>, snapshot: &Bound<'_, PyAny>, spec: &Bound<'_, PyAny>) -> 
     let spec = if let Ok(bytes) = spec.downcast::<PyBytes>() {
         bytes.as_bytes().to_vec()
     } else if let Ok(text) = spec.downcast::<PyString>() {
-        // Python lets a text have half of a character, which is not UTF-8.
-        let Ok(text) = text.to_str() else {
-            return Err(exception(py, &ReportError::NotText { document: "spec" }));
-        };
-        text.as_bytes().to_vec()
+        // Python lets a text have half of a character. It goes as it is, and `report` says that it is not UTF-8.
+        let bytes = text.call_method1("encode", ("utf-8", "surrogatepass"))?;
+        bytes.extract()?
     } else {
         return Err(must_be("spec", "bytes or str", spec));
     };

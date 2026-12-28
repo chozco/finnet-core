@@ -55,7 +55,8 @@ The command line writes one line of JSON in the error output, `{"code": …, "me
 | `SCHEMA_INVALID`, `DATE_MISMATCH`, `UNKNOWN_TARGET`, `IMPACT_OUT_OF_RANGE` | the run is wrong, and the message starts with `spec:` |
 | `INFEASIBLE` | no network can meet the totals of the balance sheets |
 | `NO_RESULT` | no network gave a result |
-| `CLI_USAGE`, `IO_ERROR` | the options of the command line, or a file |
+| `CLI_USAGE` | the options of the command line, or an output that is one of the documents |
+| `IO_ERROR` | a file, or the standard input or output, cannot be read or written |
 
 ## From Rust
 
@@ -143,6 +144,8 @@ cargo build --release
 maturin build --release --out dist
 python -m pytest tests\python    # in an environment with the wheel, pytest and jsonschema
 ```
+
+`cargo test --features python` also compiles the module. In Linux it needs the development files of Python (`python3-dev`).
 
 ## License & Citation
 

@@ -199,13 +199,8 @@ fn ac_011_the_version_and_the_help() {
         format!("finnet-cli {}\n", env!("CARGO_PKG_VERSION"))
     );
     let help = summary(&run(cli().arg("--help"), b""));
-    for text in [
-        "--snapshot",
-        "--spec",
-        "--output",
-        "--version",
-        "PowerShell",
-    ] {
+    let powershell = "finnet-cli --snapshot balances.json --spec run.json --output summary.json";
+    for text in ["--version", "In PowerShell", powershell] {
         assert!(help.contains(text), "{help}");
     }
 }
@@ -310,4 +305,24 @@ fn an_output_in_the_current_folder_needs_no_folder() {
     let _ = fs::remove_file(&name);
     assert_eq!(summary(&output), "");
     assert!(written.unwrap().ends_with("}\n"));
+}
+
+#[test]
+fn ec_008_an_error_output_that_was_closed() {
+    let mut child = cli().arg("--anything").spawn().unwrap();
+    drop(child.stderr.take());
+    // Nobody can be told, and it does not panic: that would be 101.
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// Only where a folder can be opened as a file.
+#[cfg(unix)]
+#[test]
+fn ac_010_a_standard_input_that_cannot_be_read() {
+    let folder = fs::File::open(".").unwrap();
+    let mut command = cli();
+    command.args(["--snapshot", SNAPSHOT]).stdin(folder);
+    let (code, message) = failure(&command.output().unwrap());
+    assert_eq!(code, "IO_ERROR", "{message}");
+    assert!(message.starts_with("the standard input: "), "{message}");
 }
