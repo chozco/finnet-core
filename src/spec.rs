@@ -627,7 +627,12 @@ impl<'a> Fields<'a> {
             is_whole.then_some(number as u64)
         };
         let whole = value.as_u64().or_else(from_decimal);
-        whole.ok_or_else(|| self.must_be(name, "a whole number, 0 or more"))
+        whole.ok_or_else(|| {
+            self.must_be(
+                name,
+                "a whole number that fits in 64 bits, written with its digits",
+            )
+        })
     }
 
     fn count(&self, name: &str) -> Result<usize, SpecError> {

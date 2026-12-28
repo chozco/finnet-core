@@ -512,6 +512,12 @@ fn ac_005_a_fall_of_exactly_everything_is_accepted_and_more_is_not() {
         .validate_against(&snapshot)
         .is_err());
 
+    // In units instead of thousands, the same securities are a thousandth.
+    snapshot.amount_unit = 1;
+    assert_eq!(spec(62.5).validate_against(&snapshot), Ok(()));
+    assert!(spec(93.75).validate_against(&snapshot).is_err());
+    snapshot.amount_unit = 1_000;
+
     // 1 thousand at 29 for a dollar, and 0.029 for each one. In binary it is a hair above 1.
     snapshot.institutions[0].sovereign_securities = 1.0;
     snapshot.institutions[1].sovereign_securities = 0.0;

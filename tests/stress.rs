@@ -149,6 +149,9 @@ fn ac_022_a_network_that_does_not_finish_is_counted_and_leaves_the_ranges() {
     assert!(replicas.completed > 0);
     assert_eq!(replicas.completed + replicas.failed, 200);
     assert_eq!(replicas.requested, 200);
+    // More than a fortieth failed. Counted as zeros, they would be the low end of the ranges.
+    assert!(replicas.failed > 200 / 20, "{replicas:?}");
+    assert!(summary.contagion.debtrank_ratio.p02_5 > 0.0);
     let networks = &summary.convergence.networks;
     assert_eq!(networks.unconverged_replicas, replicas.failed);
     for flag in [Flag::UnconvergedReplicas, Flag::FailedReplicas] {
@@ -170,6 +173,8 @@ fn ac_022_a_failed_network_does_not_dilute_the_others() {
     let summary = some_fail.next().unwrap();
     assert!(summary.replicas.completed < 1_000);
     assert_eq!(summary.contagion.any_default_share, 1.0);
+    assert!(summary.replicas.failed > 1_000 / 20);
+    assert!(summary.contagion.defaults.p02_5 > 0.0);
     // The warning is about the networks that were asked for.
     assert!(!summary.flags.contains(&Flag::EnsembleBelow1000));
 }
@@ -231,7 +236,10 @@ fn ec_006_no_network_no_summary() {
     let summary = run(slow_ring(), &spec).unwrap();
     assert_point(summary.contagion.defaults, 2.0);
     // The second one ends up paying the half unit that it has left, out of the 2,000.
-    assert_point(summary.contagion.unpaid_interbank_ratio, 1.0 - 0.5 / 2_000.0);
+    assert_point(
+        summary.contagion.unpaid_interbank_ratio,
+        1.0 - 0.5 / 2_000.0,
+    );
 }
 
 #[test]
