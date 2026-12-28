@@ -396,3 +396,104 @@ fn ec_002_ec_008_a_group_without_equity_is_still_there() {
     assert_eq!(summary.direct.initial_loss_ratio, 0.0);
     assert_eq!(summary.contagion.debtrank_ratio, point(0.0));
 }
+
+// ---- SC-002: random balance sheets
+
+mod properties {
+    use proptest::prelude::*;
+    use proptest::test_runner::FileFailurePersistence;
+
+    use super::*;
+
+    /// Whole amounts from 1 to 10^9, with as many small ones as large ones.
+    fn uneven() -> impl Strategy<Value = f64> {
+        (0.0..9.0).prop_map(|power: f64| 10_f64.powf(power).floor())
+    }
+
+    /// Banks of very different sizes. One in five does not borrow, one in five does not lend, and some have no equity.
+    fn market() -> impl Strategy<Value = Vec<InstitutionBalance>> {
+        let amount = || prop_oneof![1 => Just(0.0), 4 => uneven()];
+        let bank = (uneven(), uneven(), amount(), amount(), uneven(), 0..4_usize);
+        prop::collection::vec(bank, 2..=12).prop_map(|banks| {
+            let one = |(assets, deposits, owed, lent, credit, group): (
+                f64,
+                f64,
+                f64,
+                f64,
+                f64,
+                usize,
+            )| {
+                let mut one = bank_of(group, assets + deposits + owed, deposits, owed, lent);
+                one.private_credit = credit.min(one.external_assets);
+                one
+            };
+            banks.into_iter().map(one).collect()
+        })
+    }
+
+    fn bank_of(
+        group: usize,
+        assets: f64,
+        deposits: f64,
+        owed: f64,
+        lent: f64,
+    ) -> InstitutionBalance {
+        bank(
+            ["Public", "Private", "Foreign", "Other"][group],
+            assets - lent.min(assets),
+            deposits,
+            owed,
+            lent,
+        )
+    }
+
+    fn config() -> ProptestConfig {
+        let regressions = "tests/stress.proptest-regressions";
+        ProptestConfig {
+            cases: 10_000,
+            failure_persistence: Some(Box::new(FileFailurePersistence::Direct(regressions))),
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn sc_002_a_summary_adds_up_and_the_unit_does_not_matter(
+            banks in market(), fraction in 0.001..=1.0, density in 0.0..=1.0,
+        ) {
+            let shock = json!({"type": "private_credit_loss", "target": {"scope": "all"}, "fraction": fraction});
+            let mut spec = run_of(json!([shock]));
+            spec["ensemble_size"] = json!(3);
+            spec["tolerance"] = json!(1e-9);
+            spec["network"]["target_density"] = json!(density);
+            let summary = match run(banks.clone(), &spec) {
+                Ok(summary) => summary,
+                Err(StressError::Reconstruction(ReconstructionError::Infeasible { .. })) => return Ok(()),
+                Err(error) => return Err(TestCaseError::fail(error.to_string())),
+            };
+            let (direct, contagion) = (&summary.direct, &summary.contagion);
+            prop_assert!(direct.initial_loss_ratio + contagion.debtrank_ratio.p97_5 <= 1.0 + 1e-12);
+            let institutions: usize = summary.groups.iter().map(|group| group.institutions).sum();
+            prop_assert_eq!(institutions, banks.len());
+            let defaults: f64 = summary.groups.iter().map(|group| group.defaults.median).sum();
+            prop_assert!(summary.groups.len() > 1 || defaults == contagion.defaults.median);
+            for band in [contagion.debtrank_ratio, contagion.unpaid_interbank_ratio] {
+                prop_assert!(0.0 <= band.p02_5 && band.p02_5 <= band.median);
+                prop_assert!(band.median <= band.p97_5 && band.p97_5 <= 1.0);
+            }
+
+            // 1,024 is a power of two, so nothing is rounded and both runs have to match exactly.
+            let scaled = banks.into_iter().map(|bank| InstitutionBalance {
+                external_assets: bank.external_assets * 1_024.0,
+                interbank_assets_total: bank.interbank_assets_total * 1_024.0,
+                external_deposits: bank.external_deposits * 1_024.0,
+                interbank_liabilities_total: bank.interbank_liabilities_total * 1_024.0,
+                private_credit: bank.private_credit * 1_024.0,
+                ..bank
+            });
+            prop_assert_eq!(run(scaled.collect(), &spec).unwrap(), summary);
+        }
+    }
+}

@@ -255,4 +255,156 @@ mod tests {
             .to_string()
             .starts_with("DebtRank did not settle after 3 iterations"));
     }
+
+    mod properties {
+        use proptest::prelude::*;
+        use proptest::test_runner::FileFailurePersistence;
+
+        use super::*;
+        use crate::spec::LiabilitiesRank::{PariPassu, Senior};
+
+        /// From 1 to 10^10, with as many small ones as large ones.
+        fn uneven() -> impl Strategy<Value = f64> {
+            (0.0..10.0).prop_map(|power: f64| 10_f64.powf(power))
+        }
+
+        /// Banks of very different sizes with any debts between them and with the external node, and a loss for each one.
+        /// The equity goes from a ten-thousandth of the debts to ten times them, and one bank in ten has none.
+        fn market() -> impl Strategy<Value = Case> {
+            let bank = || {
+                (
+                    uneven(),
+                    uneven(),
+                    -4.0..1.0,
+                    0..10_u8,
+                    prop_oneof![Just(0.0), 0.0..3.0],
+                )
+            };
+            let debts = |banks: usize| {
+                let link = (0..=banks, 0..=banks, uneven());
+                prop::collection::vec(link, 0..3 * banks)
+            };
+            (2..=8_usize)
+                .prop_flat_map(move |banks| {
+                    let banks_strategy = prop::collection::vec(bank(), banks);
+                    (banks_strategy, debts(banks), any::<bool>())
+                })
+                .prop_map(|(banks, debts, is_senior)| {
+                    let external = banks.len();
+                    let is_a_debt = |debt: &(usize, usize, f64)| {
+                        debt.0 != debt.1 && debt.0.min(debt.1) != external
+                    };
+                    let mut debts: Vec<_> = debts.into_iter().filter(is_a_debt).collect();
+                    // The external node is on one side only.
+                    let borrows = debts.iter().any(|debt| debt.0 == external);
+                    debts.retain(|debt| !(borrows && debt.1 == external));
+                    let (mut assets, mut deposits, mut others) = (vec![], vec![], vec![]);
+                    let mut losses = vec![];
+                    for (i, (deposit, other, power, luck, loss)) in banks.into_iter().enumerate() {
+                        let owed: f64 = debts.iter().filter(|d| d.0 == i).map(|d| d.2).sum();
+                        let lent: f64 = debts.iter().filter(|d| d.1 == i).map(|d| d.2).sum();
+                        let size = (owed + lent + 1.0) * 10_f64.powf(power);
+                        let equity = if luck == 0 { -size } else { size };
+                        // Enough deposits for the assets not to be negative.
+                        let deposit = deposit + lent + size;
+                        assets.push(equity + deposit + other + owed - lent);
+                        losses.push((loss * size).min(assets[i]));
+                        deposits.push(deposit);
+                        others.push(other);
+                    }
+                    Case {
+                        assets,
+                        deposits,
+                        other_liabilities: others,
+                        debts,
+                        losses,
+                        rank: if is_senior { Senior } else { PariPassu },
+                        ..case("E1")
+                    }
+                })
+        }
+
+        fn config() -> ProptestConfig {
+            let regressions = "src/outcome.proptest-regressions";
+            ProptestConfig {
+                cases: 10_000,
+                failure_persistence: Some(Box::new(FileFailurePersistence::Direct(regressions))),
+                ..ProptestConfig::default()
+            }
+        }
+
+        /// The debts of a market always add up: its totals are taken from them.
+        fn payments(case: &Case, network: &ReconstructedNetwork) -> Option<(Vec<f64>, Vec<f64>)> {
+            let assets = case.assets_left();
+            let clearing = clear(network, &case.books(&assets), LIMITS).ok()?;
+            let owed = owed_to_others(network);
+            let paid = owed
+                .iter()
+                .zip(&clearing.paid_share)
+                .map(|(owed, share)| owed * share);
+            Some((paid.collect(), clearing.collected))
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn sc_002_each_bank_pays_what_it_can_and_somebody_receives_it(case in market()) {
+                let network = case.network();
+                let Some((paid, collected)) = payments(&case, &network) else { return Ok(()) };
+                let external = network.external_index();
+                let from_external: f64 = network.liabilities[external * network.size..].iter().sum();
+                let (given, received): (f64, f64) = (paid.iter().sum::<f64>() + from_external, collected.iter().sum());
+                prop_assert!((given - received).abs() <= 1e-9 * given.max(1.0), "{given} {received}");
+                let owed = owed_to_others(&network);
+                for i in 0..external {
+                    let others = case.other_liabilities[i];
+                    let (first, shared) = match case.rank {
+                        Senior => (case.deposits[i] + others, owed[i]),
+                        PariPassu => (case.deposits[i], owed[i] + others),
+                    };
+                    let left = (case.assets_left()[i] + collected[i] - first).max(0.0);
+                    let expected = if shared > 0.0 { owed[i] * (left / shared).min(1.0) } else { 0.0 };
+                    let slack = 1e-9 * (first + shared) + 1e-9 * network.report.total;
+                    prop_assert!((paid[i] - expected).abs() <= slack, "{i}: {} {expected}", paid[i]);
+                }
+            }
+
+            #[test]
+            fn ac_017_a_larger_shock_never_pays_more_nor_loses_less(
+                case in market(), more in prop::collection::vec(prop_oneof![Just(0.0), 0.0..2.0], 8),
+            ) {
+                let network = case.network();
+                let mut larger = case.clone();
+                for ((loss, more), assets) in larger.losses.iter_mut().zip(more).zip(&case.assets) {
+                    *loss = (*loss * (1.0 + more) + more).min(*assets);
+                }
+                if let (Some((paid, _)), Some((less, _))) = (payments(&case, &network), payments(&larger, &network)) {
+                    for (paid, less) in paid.iter().zip(&less) {
+                        prop_assert!(*less <= paid + 1e-7 * network.report.total, "{less} {paid}");
+                    }
+                }
+                let damage = |case: &Case| {
+                    debtrank(&network, &case.equity(), &case.initial_damage(), LIMITS).map(|rank| rank.damage)
+                };
+                if let (Ok(damage), Ok(more)) = (damage(&case), damage(&larger)) {
+                    for (damage, more) in damage.iter().zip(&more) {
+                        prop_assert!(*more >= damage - 1e-7, "{more} {damage}");
+                    }
+                }
+            }
+
+            #[test]
+            fn sc_002_the_losses_are_parts_of_the_equity(case in market()) {
+                let Ok(outcome) = banks(&case).outcome(&case.network(), LIMITS) else { return Ok(()) };
+                prop_assert!((0.0..=1.0).contains(&outcome.unpaid_interbank_ratio));
+                let equity = case.equity();
+                for (i, initial) in case.initial_damage().into_iter().enumerate() {
+                    let network = outcome.network_loss[i];
+                    prop_assert!(network >= 0.0 && network.is_sign_positive());
+                    prop_assert!(initial * equity[i] + network <= equity[i].max(0.0) * (1.0 + 1e-12));
+                }
+            }
+        }
+    }
 }

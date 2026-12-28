@@ -12,6 +12,7 @@ pub(crate) const LIMITS: Limits = Limits {
     max_iterations: 10_000,
 };
 
+#[derive(Debug, Clone)]
 pub(crate) struct Case {
     pub(crate) name: &'static str,
     pub(crate) assets: Vec<f64>,
