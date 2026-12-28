@@ -657,6 +657,18 @@ mod tests {
     }
 
     #[test]
+    fn ac_017_a_bank_without_equity_passes_nothing_on() {
+        // T of case I4, that owes 10 to A, with 5 or 6 more of deposits.
+        for more in [5.0, 6.0] {
+            let mut case = liquidity_case("I4 without the cut");
+            case.institutions[0].external_deposits += more;
+            let (banks, outcome) = liquid(&case);
+            assert_eq!(banks.equity, [5.0 - more, 10.0]);
+            assert_eq!(outcome.network_loss, [0.0, 0.0]);
+        }
+    }
+
+    #[test]
     fn ac_018_short_of_cash_is_not_a_default() {
         let (_, outcome) = liquid(&liquidity_case("G3"));
         assert_eq!(outcome.short_of_cash, [true, false]);

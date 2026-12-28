@@ -602,4 +602,23 @@ mod tests {
             assert_eq!(after_shocks(&snapshot, &[], false)[0].puts, 0.0);
         }
     }
+
+    #[test]
+    fn ac_002_the_loans_to_the_public_sector_are_part_of_the_rest() {
+        let mut snapshot = m_of_k1();
+        snapshot.institutions[0].public_sector_loans = 40.0;
+        let haircut = Shock::SecurityHaircut {
+            fraction: 0.5,
+            include_public_sector_loans: true,
+        };
+        // 20 of the loans are left, so 9 of the 29 come out of the 45 that are liquid.
+        let m = after_shocks(&snapshot, &[loss_of(29.0), haircut], true).remove(0);
+        assert_eq!((m.loss, m.securities), (64.0, 24.0));
+    }
+
+    #[test]
+    fn the_size_is_the_one_of_the_cash_and_the_deposits() {
+        // 20 of cash, 10 of the central bank's securities and 100 of deposits.
+        assert_eq!(after(&[]).size, 130.0);
+    }
 }
