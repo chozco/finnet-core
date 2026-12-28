@@ -6,6 +6,7 @@ mod newton;
 pub mod reconstruct;
 pub mod snapshot;
 mod sparse;
+pub mod spec;
 
 /// Compiles and runs the example of the README with `cargo test`.
 #[cfg(doctest)]

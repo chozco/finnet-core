@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.1",
+  "snapshot_date": "2026-10-31",
+  "seed": 42,
+  "ensemble_size": 1000,
+  "network": {
+    "method": "sparse",
+    "target_density": 0.04
+  },
+  "other_liabilities_rank": "pari_passu",
+  "shocks": [
+    {
+      "type": "security_haircut",
+      "fraction": 0.25,
+      "include_public_sector_loans": false
+    },
+    {
+      "type": "deposit_withdrawal",
+      "target": {
+        "scope": "all"
+      },
+      "fraction": 0.18,
+      "currency": "local",
+      "reserve_release": "proportional"
+    }
+  ],
+  "price_impact": {
+    "per_fraction_sold": 0.3
+  },
+  "exercise_central_bank_puts": true,
+  "tolerance": 1e-09,
+  "max_iterations": 10000
+}

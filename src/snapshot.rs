@@ -234,7 +234,7 @@ fn rounding(size: f64) -> f64 {
 }
 
 /// A day of the calendar written `YYYY-MM-DD`.
-fn is_date(text: &str) -> bool {
+pub(crate) fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
     let digits = |from: usize, to: usize| {
         bytes[from..to].iter().try_fold(0_u32, |value, b| {
