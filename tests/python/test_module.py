@@ -202,12 +202,42 @@ def test_ac_016_the_pyi_says_what_there_is():
 def test_ac_017_the_version_is_the_one_of_the_manifest():
     manifest = (ROOT / "Cargo.toml").read_text("utf-8")
     version = re.search(r'^version = "(.+)"$', manifest, re.MULTILINE)[1]
+    pep440_version = re.sub(r"-rc\.(\d+)$", r"rc\1", version)
     assert finnet_core.__version__ == version
-    assert importlib.metadata.version("finnet-core") == version
+    assert importlib.metadata.version("finnet-core") == pep440_version
     summary = json.loads(finnet_core.run(SNAPSHOT.read_bytes(), LOSS.read_bytes()))
     assert summary["engine_version"] == version
     said = subprocess.run([command_line(), "--version"], capture_output=True, check=True, text=True)
     assert said.stdout == f"finnet-cli {version}\n"
+
+
+def _assert_reference_close(found, expected, path="summary"):
+    if isinstance(expected, bool) or expected is None or isinstance(expected, str):
+        assert found == expected, f"{path}: {found!r} != {expected!r}"
+    elif isinstance(expected, int):
+        assert type(found) is int and found == expected, f"{path}: {found!r} != {expected!r}"
+    elif isinstance(expected, float):
+        assert isinstance(found, int | float) and not isinstance(found, bool), path
+        limit = 1e-7 if ".convergence." in path else 1e-12
+        assert abs(found - expected) <= limit, f"{path}: {found} != {expected} (limit {limit})"
+    elif isinstance(expected, list):
+        assert isinstance(found, list) and len(found) == len(expected), path
+        for idx, (f_item, e_item) in enumerate(zip(found, expected)):
+            _assert_reference_close(f_item, e_item, f"{path}[{idx}]")
+    elif isinstance(expected, dict):
+        assert isinstance(found, dict) and list(found.keys()) == list(expected.keys()), path
+        for key, e_val in expected.items():
+            _assert_reference_close(found[key], e_val, f"{path}.{key}")
+    else:
+        raise AssertionError(f"unexpected type at {path}: {type(expected)}")
+
+
+def test_plan_010_ac_004_every_shock_matches_reference_across_platforms():
+    expected = json.loads((FIXTURES / "every-shock-summary.reference.json").read_bytes())
+    expected["engine_version"] = finnet_core.__version__
+    snap = SNAPSHOT.read_bytes().replace(b"\r\n", b"\n")
+    found = json.loads(finnet_core.run(snap, every_shock()))
+    _assert_reference_close(found, expected)
 
 
 def test_ec_002_a_byte_order_mark_counts_in_the_fingerprint():

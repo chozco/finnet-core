@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --all-targets --features python -- -D warnings
+      - name: Rust test suite
+        run: cargo test
+      - name: Rust test suite (python feature)
+        run: cargo test --features python
+      - name: Dry-run crates.io package
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo publish --dry-run
+
+  rust-linux-arm64:
+    name: Rust (Linux ARM64)
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust test suite (ARM64)
+        run: cargo test
+
+  build-wheels:
+    name: Build wheel (${{ matrix.platform.os }} / ${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { os: ubuntu-latest, target: x86_64, manylinux: "2_28" }
+          - { os: ubuntu-latest, target: aarch64, manylinux: "2_28" }
+          - { os: windows-latest, target: x64, manylinux: "auto" }
+          - { os: macos-latest, target: aarch64-apple-darwin, manylinux: "auto" }
+          - { os: macos-latest, target: x86_64-apple-darwin, manylinux: "auto" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build abi3 wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist
+          sccache: "true"
+          manylinux: ${{ matrix.platform.manylinux }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.platform.os }}-${{ matrix.platform.target }}
+          path: dist/*.whl
+
+  test-wheels:
+    name: Test wheel (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: build-wheels
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: ubuntu-latest
+            artifact: wheel-ubuntu-latest-x86_64
+          - os: windows-latest
+            artifact: wheel-windows-latest-x64
+          - os: macos-latest
+            artifact: wheel-macos-latest-aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build finnet-cli binary for CLI parity test
+        run: cargo build --release --bin finnet-cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+      - uses: astral-sh/setup-uv@v5
+      - name: Install wheel and run Python tests
+        shell: bash
+        run: |
+          uv venv .venv-test --python "${{ matrix.python }}"
+          uv pip install --python .venv-test dist/*.whl pytest jsonschema
+          uv run --python .venv-test --no-project pytest tests/python

@@ -1,0 +1,232 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify tag and manifests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check tag matches Cargo.toml and CITATION.cff
+        id: check
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CARGO_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          CFF_VERSION=$(sed -n 's/^version: "\(.*\)"$/\1/p' CITATION.cff | head -n 1)
+          echo "Tag: $TAG_VERSION | Cargo.toml: $CARGO_VERSION | CITATION.cff: $CFF_VERSION"
+          if [ "$TAG_VERSION" != "$CARGO_VERSION" ] || [ "$TAG_VERSION" != "$CFF_VERSION" ]; then
+            echo "::error::Tag v$TAG_VERSION does not match Cargo.toml ($CARGO_VERSION) or CITATION.cff ($CFF_VERSION)"
+            exit 1
+          fi
+          echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Clippy and tests
+        run: |
+          cargo clippy --all-targets --features python -- -D warnings
+          cargo test
+          cargo test --features python
+          cargo publish --dry-run
+
+  linux:
+    name: Build Linux wheel (${{ matrix.target }})
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          sccache: "true"
+          manylinux: "2_28"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-${{ matrix.target }}
+          path: dist
+
+  windows:
+    name: Build Windows wheel (x64)
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: x64
+          args: --release --out dist
+          sccache: "true"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-windows-x64
+          path: dist
+
+  macos:
+    name: Build macOS wheel (${{ matrix.target }})
+    needs: verify
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          sccache: "true"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos-${{ matrix.target }}
+          path: dist
+
+  sdist:
+    name: Build source distribution
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-sdist
+          path: dist
+
+  test-wheels:
+    name: Verify built wheels (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: [linux, windows, macos, sdist]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: ubuntu-latest
+            artifact: wheels-linux-x86_64
+          - os: windows-latest
+            artifact: wheels-windows-x64
+          - os: macos-latest
+            artifact: wheels-macos-aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build finnet-cli binary
+        run: cargo build --release --bin finnet-cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+      - uses: astral-sh/setup-uv@v5
+      - name: Smoke and reference tolerance suite
+        shell: bash
+        run: |
+          uv venv .venv-test --python "${{ matrix.python }}"
+          uv pip install --python .venv-test dist/*.whl pytest jsonschema
+          uv run --python .venv-test --no-project pytest tests/python
+
+  test-wheel-linux-arm64:
+    name: Verify built wheel (Linux ARM64)
+    if: github.event.repository.private == false
+    needs: [linux]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build finnet-cli binary
+        run: cargo build --release --bin finnet-cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-linux-aarch64
+          path: dist
+      - uses: astral-sh/setup-uv@v5
+      - name: Smoke and reference tolerance suite (ARM64)
+        run: |
+          uv venv .venv-test --python "3.12"
+          uv pip install --python .venv-test dist/*.whl pytest jsonschema
+          uv run --python .venv-test --no-project pytest tests/python
+
+  publish-crates-io:
+    name: Publish to crates.io
+    needs: [verify, test-wheels]
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check if version already exists on crates.io
+        id: exists
+        run: |
+          VERSION="${{ needs.verify.outputs.version }}"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -A "finnet-core-ci (https://github.com/chozco/finnet-core)" "https://crates.io/api/v1/crates/finnet-core/${VERSION}")
+          echo "crates.io HTTP status for finnet-core ${VERSION}: ${STATUS}"
+          if [ "$STATUS" = "200" ]; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Authenticate with crates.io via OIDC
+        if: steps.exists.outputs.already_published != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish crate
+        if: steps.exists.outputs.already_published != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish
+
+  publish-pypi:
+    name: Publish wheels and sdist to PyPI
+    needs: [publish-crates-io, linux, windows, macos, sdist, test-wheels]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - name: Verify artifact inventory
+        run: |
+          ls -la dist
+          WHEELS=$(ls -1 dist/*.whl | wc -l)
+          SDISTS=$(ls -1 dist/*.tar.gz | wc -l)
+          if [ "$WHEELS" -ne 5 ] || [ "$SDISTS" -ne 1 ]; then
+            echo "::error::Expected 5 wheels and 1 sdist, found $WHEELS wheels and $SDISTS sdists"
+            exit 1
+          fi
+      - name: Publish to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1

@@ -12,8 +12,9 @@ const SNAPSHOT: &str = include_str!("fixtures/institution-margin-snapshot.exampl
 const LOSS: &str = include_str!("fixtures/stress-spec.example.json");
 const WITHDRAWAL: &str = include_str!("fixtures/stress-spec-quita-y-retiro.example.json");
 const SUMMARY: &str = include_str!("fixtures/ensemble-contagion-summary.example.json");
+const EVERY_SHOCK_REFERENCE: &str = include_str!("fixtures/every-shock-summary.reference.json");
 
-/// The example as it is in the logbook, whatever git did to its line endings here.
+/// Fixture with LF line endings, independent of git autocrlf on Windows checkouts.
 fn balances() -> String {
     SNAPSHOT.replace("\r\n", "\n")
 }
@@ -73,7 +74,7 @@ fn ac_001_the_summary_of_the_example() {
     assert!(!text.contains('\n'));
     let mut expected: Value = serde_json::from_str(SUMMARY).unwrap();
     expected["engine_version"] = json!(env!("CARGO_PKG_VERSION"));
-    // From `sha256sum`, on the file of the logbook.
+    // Precomputed SHA-256 of `institution-margin-snapshot.example.json` with LF line endings.
     let sha256 = "3efa0eea7ac02361b86c8e9e4b311a9a91e909942631670759b14747049a07ea";
     expected["snapshot"]["sha256"] = json!(sha256);
     let found: Value = serde_json::from_str(&text).unwrap();
@@ -277,4 +278,52 @@ fn ec_007_amounts_that_cannot_be_added_up() {
     let (code, message) = error_of(&balances, run_of(json!([])).to_string().as_bytes());
     assert_eq!(code, "SCHEMA_INVALID");
     assert!(message.starts_with("snapshot: institutions: "), "{message}");
+}
+
+fn assert_reference_close(found: &Value, expected: &Value, path: &str) {
+    match (found, expected) {
+        (Value::Number(found), Value::Number(expected))
+            if expected.is_i64() || expected.is_u64() =>
+        {
+            assert_eq!(found, expected, "{path}: integer count changed");
+        }
+        (Value::Number(found), Value::Number(expected)) => {
+            let (found, expected) = (found.as_f64().unwrap(), expected.as_f64().unwrap());
+            let limit = if path.contains(".convergence.") {
+                1e-7
+            } else {
+                1e-12
+            };
+            assert!(
+                (found - expected).abs() <= limit,
+                "{path}: {found}, expected {expected} within {limit}"
+            );
+        }
+        (Value::Object(found), Value::Object(expected)) => {
+            let names = |object: &serde_json::Map<String, Value>| -> Vec<String> {
+                object.keys().cloned().collect()
+            };
+            assert_eq!(names(found), names(expected), "{path}");
+            for (name, expected) in expected {
+                assert_reference_close(&found[name], expected, &format!("{path}.{name}"));
+            }
+        }
+        (Value::Array(found), Value::Array(expected)) => {
+            assert_eq!(found.len(), expected.len(), "{path}");
+            for (index, (found, expected)) in found.iter().zip(expected).enumerate() {
+                assert_reference_close(found, expected, &format!("{path}[{index}]"));
+            }
+        }
+        _ => assert_eq!(found, expected, "{path}"),
+    }
+}
+
+#[test]
+fn plan_010_ac_004_every_shock_matches_reference_across_platforms() {
+    let mut expected: Value = serde_json::from_str(EVERY_SHOCK_REFERENCE).unwrap();
+    let spec = expected["spec"].to_string();
+    expected["engine_version"] = json!(env!("CARGO_PKG_VERSION"));
+    let text = report(balances().as_bytes(), spec.as_bytes()).unwrap();
+    let found: Value = serde_json::from_str(&text).unwrap();
+    assert_reference_close(&found, &expected, "summary");
 }

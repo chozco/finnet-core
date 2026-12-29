@@ -1,8 +1,19 @@
 # `finnet-core`
 
-Deterministic Rust engine for systemic risk analysis, partial-data interbank network reconstruction, and contagion stress testing over directed weighted financial graphs.
+Deterministic Rust engine for systemic risk analysis, partial-data interbank network reconstruction, and contagion stress testing over directed weighted financial graphs. It runs from a terminal (`finnet-cli`), from Python (`finnet_core`), and as a Rust library (`finnet_core`).
 
-**Status:** under construction, nothing published yet. It works from a terminal, from Python and as a Rust library.
+## Installation
+
+```bash
+# Python (precompiled abi3 wheels for Linux, macOS, and Windows on Python >= 3.12)
+pip install finnet-core
+
+# Rust library
+cargo add finnet-core
+
+# Standalone CLI binary
+cargo install finnet-core --bin finnet-cli
+```
 
 ## Scope
 
@@ -17,7 +28,7 @@ The crate has three modules, and each one uses only the ones before it. The name
 **`reconstruction`**, who may owe whom:
 
 - The dense network that meets every institution's totals (RAS / Maximum Entropy), returned with its measured error: each institution is judged by its own totals. A network that cannot exist, or that did not reach its totals, is an error that says why. The difference between what was borrowed and lent goes to an explicit external node.
-- Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same machine.
+- Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same platform. Across operating systems and CPU architectures (Linux, Windows, macOS on `x86_64` and `ARM64`), floating-point rounding in transcendental functions introduces differences on the order of `1e-16` without changing institution counts or defaults; research outputs should cite both the package version and the platform.
 
 **`contagion`**, what a shock does:
 
@@ -54,7 +65,7 @@ except finnet_core.FinnetError as error:
 
 The balance sheets are `bytes`, because the summary carries the fingerprint of the file as it is. The run is `bytes` or `str`. What comes back is a `str` with JSON, the same bytes that the command line writes. The engine uses every core by itself. If you run it from several processes, start them with `"spawn"` or `"forkserver"`: one made with `fork`, the default in Linux up to Python 3.13, does not have its threads, and it is an error.
 
-It is not published yet: `maturin develop --release` installs it in the current environment.
+For local development from a source checkout, `maturin develop --release` installs the extension in the active environment.
 
 ## When there is no summary
 
@@ -156,6 +167,6 @@ python -m pytest tests\python    # in an environment with the wheel, pytest and 
 
 ## License & Citation
 
-Licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE)).  
-Redistributions in source or binary form must retain the attribution notices in [`NOTICE`](NOTICE) per Section 4(d) of the License.  
-If you use or build upon this software in research, benchmarks, or derivative tools, please cite it using the metadata in [`CITATION.cff`](CITATION.cff).
+Licensed under the **Apache License, Version 2.0** (see [`LICENSE`](https://github.com/chozco/finnet-core/blob/main/LICENSE)).  
+Redistributions in source or binary form must retain the attribution notices in [`NOTICE`](https://github.com/chozco/finnet-core/blob/main/NOTICE) per Section 4(d) of the License.  
+If you use or build upon this software in research, benchmarks, or derivative tools, please cite it using the metadata in [`CITATION.cff`](https://github.com/chozco/finnet-core/blob/main/CITATION.cff).
