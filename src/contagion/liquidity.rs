@@ -1,12 +1,10 @@
 //! The channel before the other two: how each bank gets the cash that it has to pay, and how far the price falls because of it.
 
-use crate::clearing::{owed_to_others, Limits};
-use crate::contracts::InstitutionMarginSnapshot;
-use crate::reconstruct::{ReconstructedNetwork, MARGIN_FLOOR};
-use crate::shocks::AfterShocks;
-use crate::snapshot::rounding;
-use crate::spec::{Shock, StressSpec};
-use crate::stress::{Channel, ChannelError};
+use super::clearing::{owed_to_others, Limits};
+use super::shocks::AfterShocks;
+use super::{Channel, ChannelError};
+use crate::contract::{rounding, InstitutionMarginSnapshot, Shock, StressSpec};
+use crate::reconstruction::{ReconstructedNetwork, MARGIN_FLOOR};
 
 /// What decides the price of public debt. It is the same for every network.
 #[derive(Debug, Clone, PartialEq)]
@@ -322,11 +320,11 @@ pub(crate) fn from_the_other_end(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contagion::shocks::after_shocks;
+    use crate::contract::PriceImpact;
     use crate::hand_solved::{
         assert_close, liquidity_case, liquidity_cases, network, LiquidityCase, LIMITS,
     };
-    use crate::shocks::after_shocks;
-    use crate::spec::PriceImpact;
 
     fn after(case: &LiquidityCase) -> Vec<AfterShocks> {
         after_shocks(&case.snapshot(), &case.shocks, case.uses_puts)
@@ -675,7 +673,7 @@ mod tests {
         // A borrowed 33 and lent 20. Only what it borrowed is cut.
         let mut case = liquidity_case("I1");
         case.shocks = vec![Shock::InterbankFundingCut {
-            target: crate::spec::Target::Institution("2".into()),
+            target: crate::contract::Target::Institution("2".into()),
             fraction: 1.0,
         }];
         let solved = solve(&case);

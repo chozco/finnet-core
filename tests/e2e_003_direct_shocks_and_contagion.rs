@@ -5,10 +5,10 @@
 mod banks;
 
 use banks::{bank, chain, loss_of, read, run_of, snapshot};
-use finnet_core::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
-use finnet_core::ensemble::Band;
-use finnet_core::spec::{SpecError, StressSpec};
-use finnet_core::stress::{Flag, StressError, StressRun, StressSummary};
+use finnet_core::contagion::{StressError, StressRun};
+use finnet_core::contract::{
+    Band, Flag, InstitutionBalance, InstitutionMarginSnapshot, SpecError, StressSpec, StressSummary,
+};
 use serde_json::{json, Value};
 
 const SPECS: [&str; 3] = [

@@ -1,7 +1,7 @@
 //! The second channel: how much equity is lost because the debtors are worth less (DebtRank, Bardoscia et al., 2015).
 
-use crate::reconstruct::ReconstructedNetwork;
-use crate::stress::{Channel, ChannelError};
+use super::{Channel, ChannelError};
+use crate::reconstruction::ReconstructedNetwork;
 
 #[derive(Debug)]
 pub(crate) struct DebtRank {

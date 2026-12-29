@@ -10,12 +10,12 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::contracts::InstitutionMarginSnapshot;
-use crate::ensemble::NetworkMethod;
-use crate::reconstruct::MAX_TOLERANCE;
-use crate::snapshot::{is_date, rounding};
+use super::snapshot::{is_date, rounding, InstitutionMarginSnapshot};
 
 const SCHEMA_VERSION: &str = "1.1";
+
+/// The loosest tolerance accepted, as a share of each node's own total. The `StressSpec` contract sets it.
+pub const MAX_TOLERANCE: f64 = 1e-6;
 
 /// Why a run was rejected. [`SpecError::code`] gives the code of the contract.
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -68,6 +68,22 @@ pub struct StressSpec {
     pub tolerance: f64,
     /// The most rounds of each calculation.
     pub max_iterations: usize,
+}
+
+/// How the links of a network are chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "method", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NetworkMethod {
+    /// Few links: those of a first allocation that meets the totals, and then more until `target_density`, a share from 0 to
+    /// 1 of the pairs of active banks. The links with the external node do not count, and every other one carries something.
+    ///
+    /// With 0 there are only the first ones. They are few, at most one per debtor and one per creditor, and not the fewest
+    /// that there could be. If no draw reaches the exact number, because the totals do not allow
+    /// it or, seldom, by chance, it has the closest one below.
+    Sparse { target_density: f64 },
+    /// Every debtor owes every creditor. There is only one, so the set has to be of 1.
+    Dense,
 }
 
 /// When the liabilities that are neither deposits nor interbank debt are paid.

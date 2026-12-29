@@ -9,28 +9,13 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::newton::{Amounts, Totals};
-use crate::reconstruct::{
+use super::newton::{Amounts, Totals};
+use super::ras::{
     check_settings, pairs, reconstruct_dense, Margins, NetworkShape, Problem, ReconstructedNetwork,
     ReconstructionError, ReconstructionReport,
 };
-use crate::sparse::{Draw, Links};
-
-/// How the links of a network are chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(tag = "method", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum NetworkMethod {
-    /// Few links: those of a first allocation that meets the totals, and then more until `target_density`, a share from 0 to
-    /// 1 of the pairs of active banks. The links with the external node do not count, and every other one carries something.
-    ///
-    /// With 0 there are only the first ones. They are few, at most one per debtor and one per creditor, and not the fewest
-    /// that there could be. If no draw reaches the exact number, because the totals do not allow
-    /// it or, seldom, by chance, it has the closest one below.
-    Sparse { target_density: f64 },
-    /// Every debtor owes every creditor. There is only one, so the set has to be of 1.
-    Dense,
-}
+use super::sparse::{Draw, Links};
+use crate::contract::{Band, ConvergenceSummary, NetworkMethod, NetworkSummary, ReplicaCounts};
 
 /// The most networks that a set can have. What is kept of each one takes about 100 MB, without what a run of the stress test
 /// adds, and running out of memory would end the process without an error.
@@ -44,7 +29,7 @@ pub struct NetworkSettings {
     pub method: NetworkMethod,
     /// The error accepted in each node, as a share of its own total. Up to [`MAX_TOLERANCE`].
     ///
-    /// [`MAX_TOLERANCE`]: crate::reconstruct::MAX_TOLERANCE
+    /// [`MAX_TOLERANCE`]: crate::contract::MAX_TOLERANCE
     pub tolerance: f64,
     /// Rounds of RAS in the dense network, steps of Newton in a sparse one.
     pub max_iterations: usize,
@@ -217,37 +202,6 @@ impl NetworkFigures {
     }
 }
 
-/// The middle of some values, and the range that leaves out 2.5 % of them on each side.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Band {
-    pub p02_5: f64,
-    pub median: f64,
-    pub p97_5: f64,
-}
-
-impl Band {
-    /// Interpolates between the two nearest values, as NumPy does by default. `None` if there are no values or one of them is
-    /// not finite.
-    pub fn of(values: &[f64]) -> Option<Self> {
-        if values.is_empty() || values.iter().any(|value| !value.is_finite()) {
-            return None;
-        }
-        let mut sorted = values.to_vec();
-        sorted.sort_by(f64::total_cmp);
-        let at = |share: f64| {
-            let position = share * (sorted.len() - 1) as f64;
-            let (low, high) = (position.floor(), position.ceil());
-            let (below, above) = (sorted[low as usize], sorted[high as usize]);
-            below + (above - below) * (position - low)
-        };
-        Some(Self {
-            p02_5: at(0.025),
-            median: at(0.5),
-            p97_5: at(0.975),
-        })
-    }
-}
-
 /// What the networks of a set look like: the blocks of the `EnsembleContagionSummary` 1.1 that do not depend on a shock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -255,36 +209,6 @@ pub struct EnsembleNetworkSummary {
     pub replicas: ReplicaCounts,
     pub network: NetworkSummary,
     pub convergence: ConvergenceSummary,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ReplicaCounts {
-    pub requested: usize,
-    pub completed: usize,
-    pub failed: usize,
-}
-
-/// The bands are over the networks that came out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct NetworkSummary {
-    pub active_institutions: usize,
-    pub density: Band,
-    pub reciprocity: Band,
-    pub replicas_at_minimum_density: usize,
-    pub interbank_gap_ratio: Option<f64>,
-}
-
-/// The errors are the largest of the networks that came out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ConvergenceSummary {
-    /// Networks that failed because the steps were not enough.
-    pub unconverged_replicas: usize,
-    pub max_error_vs_total: f64,
-    pub max_error_vs_own_margin: f64,
-    pub institutions_below_floor: usize,
 }
 
 /// Why there is nothing to summarize.

@@ -1,7 +1,6 @@
 //! Invented balance sheets that add up, and runs on them.
 
-use finnet_core::contracts::{InstitutionBalance, InstitutionMarginSnapshot};
-use finnet_core::spec::StressSpec;
+use finnet_core::contract::{InstitutionBalance, InstitutionMarginSnapshot, StressSpec};
 use serde_json::{json, Value};
 
 const SNAPSHOT: &str = include_str!("../fixtures/institution-margin-snapshot.example.json");

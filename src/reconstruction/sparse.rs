@@ -6,7 +6,7 @@
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 
-use crate::reconstruct::{Problem, CRUMB};
+use super::ras::{Problem, CRUMB};
 
 /// How much is tried, at most, to reach the exact number of links: each draw counts as one, and so does each pair that it
 /// tries to add. A few banks get thousands of draws, and many banks a few long ones.
@@ -355,8 +355,8 @@ fn median(weights: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ensemble::replica_rng;
-    use crate::reconstruct::Margins;
+    use crate::reconstruction::ensemble::replica_rng;
+    use crate::reconstruction::ras::Margins;
 
     fn draw(owed: &[f64], lent: &[f64]) -> Draw {
         let margins = Margins::new(owed.to_vec(), lent.to_vec()).unwrap();

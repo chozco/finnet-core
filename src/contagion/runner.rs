@@ -1,20 +1,19 @@
 //! A run of the stress test: the shocks, the sales and the two channels on every network of the set, and the summary.
 
-use std::fmt;
-
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::clearing::Limits;
-use crate::contracts::{InstitutionMarginSnapshot, SnapshotError};
-use crate::ensemble::{
-    Band, ConvergenceSummary, EnsembleNetworkSummary, NetworkFigures, NetworkSampler,
-    NetworkSettings, NetworkSummary, ReplicaCounts,
+use super::clearing::Limits;
+use super::groups::{join_small, Group};
+use super::outcome::{Banks, NetworkOutcome};
+use super::ChannelError;
+use crate::contract::{
+    Band, ContagionSummary, ConvergenceSummary, DirectSummary, Flag, GroupSummary,
+    InstitutionMarginSnapshot, LiquiditySummary, ReplicaCounts, SnapshotError, SpecError,
+    StressConvergence, StressSpec, StressSummary,
 };
-use crate::groups::{join_small, Group};
-use crate::outcome::{Banks, NetworkOutcome};
-use crate::reconstruct::ReconstructionError;
-use crate::spec::{SpecError, StressSpec};
+use crate::reconstruction::{
+    EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings, ReconstructionError,
+};
 
 const FEW_NETWORKS: usize = 1_000;
 const WIDE_GAP: f64 = 0.25;
@@ -23,39 +22,6 @@ const WIDE_GAP: f64 = 0.25;
 pub const MAX_INSTITUTIONS: usize = 2_000;
 /// The most banks times networks: what is kept of each bank on each network is about 40 bytes.
 const MOST_OUTCOMES: usize = 50_000_000;
-
-/// One of the calculations that follow the shock, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Channel {
-    Liquidity,
-    Payments,
-    DebtRank,
-}
-
-impl fmt::Display for Channel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Liquidity => "the liquidity",
-            Self::Payments => "the payments",
-            Self::DebtRank => "DebtRank",
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Error)]
-#[non_exhaustive]
-pub enum ChannelError {
-    #[error(
-        "{channel} did not settle after {iterations} iterations: a bank was off by {residual}"
-    )]
-    NotConverged {
-        channel: Channel,
-        iterations: usize,
-        /// The largest error of a bank, as a share of its own amount.
-        residual: f64,
-    },
-}
 
 /// Why one network of the set gave no result. The others are not affected.
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -346,100 +312,4 @@ fn flags(
     .into_iter()
     .filter_map(|(is_on, flag)| is_on.then_some(flag))
     .collect()
-}
-
-/// The result of a run: the `EnsembleContagionSummary` 1.1 without its envelope, which belongs to whoever has the file.
-///
-/// The bands are over the networks that gave a result.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct StressSummary {
-    pub replicas: ReplicaCounts,
-    pub network: NetworkSummary,
-    pub direct: DirectSummary,
-    pub liquidity: LiquiditySummary,
-    pub contagion: ContagionSummary,
-    pub groups: Vec<GroupSummary>,
-    pub convergence: StressConvergence,
-    pub flags: Vec<Flag>,
-}
-
-/// What does not depend on the network. The losses are over the equity of the banks that had it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct DirectSummary {
-    pub insolvent_before_shock: usize,
-    pub initial_loss_ratio: f64,
-}
-
-/// How the banks got the cash that they had to pay, and what it cost. Without a cut of interbank funding it is the same on
-/// every network.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct LiquiditySummary {
-    /// What the fall of the price adds to the initial loss. Every security loses, sold or not, except the ones that the
-    /// central bank bought.
-    pub fire_sale_loss_ratio: Band,
-    /// The same, if the securities at cost lose only when they are sold.
-    pub fire_sale_loss_ratio_at_book: Band,
-    /// Over the public debt before any shock, and so are the puts.
-    pub fraction_sold: Band,
-    /// Because of the sales, without the haircut. Zero or below.
-    pub price_change: Band,
-    pub puts_exercised_ratio: Band,
-    /// Banks that sold everything and did not get all the cash that they had to pay. It is not a default.
-    pub institutions_short_of_cash: Band,
-    pub funding_cut_unpaid_ratio: Band,
-}
-
-/// What the network adds. Banks that already could not pay are not counted.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ContagionSummary {
-    pub debtrank_ratio: Band,
-    /// Banks that cannot pay everything they owe, by more than the tolerance of the run. The looser it is, the more a bank may
-    /// leave unpaid without being one.
-    pub defaults: Band,
-    /// The share of the networks where at least one bank defaults.
-    pub any_default_share: f64,
-    /// Over what the banks owe in the interbank market. The debts of the external node are not there: it always pays.
-    pub unpaid_interbank_ratio: Band,
-}
-
-/// A group of institutions, over its own equity.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct GroupSummary {
-    pub institution_group: String,
-    pub institutions: usize,
-    pub initial_loss_ratio: f64,
-    pub fire_sale_loss_ratio: Band,
-    pub debtrank_ratio: Band,
-    pub defaults: Band,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct StressConvergence {
-    #[serde(flatten)]
-    pub networks: ConvergenceSummary,
-    /// The largest error of a bank in the liquidity, in the payments and in DebtRank, as a share of its own amount. It is how
-    /// far each one is from its own equation, and not from the exact answer.
-    pub max_residual: f64,
-}
-
-/// Something that makes the result weaker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Flag {
-    #[serde(rename = "ensemble_below_1000")]
-    EnsembleBelow1000,
-    /// In either direction.
-    #[serde(rename = "interbank_gap_above_25_percent")]
-    InterbankGapAbove25Percent,
-    UnconvergedReplicas,
-    FailedReplicas,
-    InsolventBeforeShock,
-    InstitutionsBelowFloor,
 }

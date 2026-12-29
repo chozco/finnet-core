@@ -1,14 +1,15 @@
 //! Every acceptance criterion of plan 002 from end to end: a balance sheet goes in as text, and networks or an error come
-//! out. Only the public API is used. AC-016 is not here: the generator is not public, and its test is in `src/ensemble.rs`.
+//! out. Only the public API is used. AC-016 is not here: the generator is not public, and its test is in
+//! `src/reconstruction/ensemble.rs`.
 
 use std::collections::HashSet;
 
-use finnet_core::contracts::{InstitutionMarginSnapshot, SnapshotError};
-use finnet_core::ensemble::{
-    Band, EnsembleNetworkSummary, NetworkFigures, NetworkMethod, NetworkSampler, NetworkSettings,
+use finnet_core::contract::{
+    Band, InstitutionMarginSnapshot, NetworkMethod, SnapshotError, MAX_TOLERANCE,
 };
-use finnet_core::reconstruct::{
-    reconstruct_dense, ReconstructedNetwork, ReconstructionError, MAX_TOLERANCE,
+use finnet_core::reconstruction::{
+    reconstruct_dense, EnsembleNetworkSummary, NetworkFigures, NetworkSampler, NetworkSettings,
+    ReconstructedNetwork, ReconstructionError,
 };
 use serde_json::{json, Value};
 

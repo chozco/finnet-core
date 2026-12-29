@@ -1,7 +1,7 @@
 //! A snapshot that does not add up does not get in: user story 1 of plan 001, on the contract 1.1 of plan 002. The tests
 //! that come from plan 002 say so.
 
-use finnet_core::contracts::{InstitutionMarginSnapshot, SnapshotError};
+use finnet_core::contract::{InstitutionMarginSnapshot, SnapshotError};
 use serde_json::{json, Value};
 
 /// Copy of the logbook's `contracts/institution-margin-snapshot.example.json`, contract 1.1.

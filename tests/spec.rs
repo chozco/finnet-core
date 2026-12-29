@@ -1,10 +1,8 @@
 //! User story 1 of plan 003: a run that says what is wrong with it.
 
-use finnet_core::contracts::InstitutionMarginSnapshot;
-use finnet_core::ensemble::NetworkMethod;
-use finnet_core::spec::{
-    DepositCurrency, LiabilitiesRank, LossSize, PriceImpact, ReserveRelease, Shock, SpecError,
-    StressSpec, Target,
+use finnet_core::contract::{
+    DepositCurrency, InstitutionMarginSnapshot, LiabilitiesRank, LossSize, NetworkMethod,
+    PriceImpact, ReserveRelease, Shock, SpecError, StressSpec, Target,
 };
 use serde_json::{json, Value};
 

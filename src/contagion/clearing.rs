@@ -1,8 +1,8 @@
 //! The first channel: what each bank ends up paying (Eisenberg and Noe, 2001).
 
-use crate::reconstruct::{ReconstructedNetwork, MARGIN_FLOOR};
-use crate::spec::LiabilitiesRank;
-use crate::stress::{Channel, ChannelError};
+use super::{Channel, ChannelError};
+use crate::contract::LiabilitiesRank;
+use crate::reconstruction::{ReconstructedNetwork, MARGIN_FLOOR};
 
 /// What a bank has and owes outside the interbank market, one of each per bank.
 pub(crate) struct Books<'a> {
