@@ -37,10 +37,10 @@ jobs:
           echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
       - name: Clippy and tests
         run: |
-          cargo clippy --all-targets --features python -- -D warnings
-          cargo test
-          cargo test --features python
-          cargo publish --dry-run
+          cargo clippy --locked --all-targets --features python -- -D warnings
+          cargo test --locked
+          cargo test --locked --features python
+          cargo publish --locked --dry-run
 
   linux:
     name: Build Linux wheel (${{ matrix.target }})
@@ -56,13 +56,21 @@ jobs:
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist
+          args: --locked --release --out dist
           sccache: "true"
           manylinux: "2_28"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wheels-linux-${{ matrix.target }}
           path: dist
+      - name: Build finnet-cli (Linux x86_64)
+        if: matrix.target == 'x86_64'
+        run: cargo build --locked --release --bin finnet-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.target == 'x86_64'
+        with:
+          name: cli-ubuntu-latest
+          path: target/release/finnet-cli
 
   windows:
     name: Build Windows wheel (x64)
@@ -74,12 +82,18 @@ jobs:
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: x64
-          args: --release --out dist
+          args: --locked --release --out dist
           sccache: "true"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wheels-windows-x64
           path: dist
+      - name: Build finnet-cli (Windows x64)
+        run: cargo build --locked --release --bin finnet-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cli-windows-latest
+          path: target/release/finnet-cli.exe
 
   macos:
     name: Build macOS wheel (${{ matrix.target }})
@@ -95,12 +109,20 @@ jobs:
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: ${{ matrix.target }}
-          args: --release --out dist
+          args: --locked --release --out dist
           sccache: "true"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wheels-macos-${{ matrix.target }}
           path: dist
+      - name: Build finnet-cli (macOS ARM64)
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: cargo build --locked --release --bin finnet-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.target == 'aarch64-apple-darwin'
+        with:
+          name: cli-macos-latest
+          path: target/release/finnet-cli
 
   sdist:
     name: Build source distribution
@@ -135,10 +157,10 @@ jobs:
             artifact: wheels-macos-aarch64-apple-darwin
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build finnet-cli binary
-        run: cargo build --release --bin finnet-cli
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cli-${{ matrix.os }}
+          path: target/release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ matrix.artifact }}
@@ -149,9 +171,14 @@ jobs:
         env:
           TARGET_PYTHON: ${{ matrix.python }}
         run: |
+          if [ -f target/release/finnet-cli ]; then chmod +x target/release/finnet-cli; fi
           uv venv .venv-test --python "$TARGET_PYTHON"
-          uv pip install --python .venv-test dist/*.whl pytest jsonschema
-          uv run --python .venv-test --no-project pytest tests/python
+          PY=".venv-test/bin/python"
+          [ -x "$PY" ] || PY=".venv-test/Scripts/python.exe"
+          "$PY" -c 'import glob, hashlib, pathlib; w = pathlib.Path(glob.glob("dist/*.whl")[0]); pathlib.Path("wheel-req.txt").write_text(f"./{w.as_posix()} --hash=sha256:{hashlib.sha256(w.read_bytes()).hexdigest()}\n")'
+          uv pip install --python .venv-test --only-binary :all: --require-hashes -r tests/python/requirements.txt
+          uv pip install --python .venv-test --no-deps --only-binary :all: --require-hashes -r wheel-req.txt
+          "$PY" -m pytest tests/python
 
   test-wheel-linux-arm64:
     name: Verify built wheel (Linux ARM64)
@@ -163,7 +190,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build finnet-cli binary
-        run: cargo build --release --bin finnet-cli
+        run: cargo build --locked --release --bin finnet-cli
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: wheels-linux-aarch64
@@ -172,8 +199,11 @@ jobs:
       - name: Smoke and reference tolerance suite (ARM64)
         run: |
           uv venv .venv-test --python "3.12"
-          uv pip install --python .venv-test dist/*.whl pytest jsonschema
-          uv run --python .venv-test --no-project pytest tests/python
+          PY=".venv-test/bin/python"
+          "$PY" -c 'import glob, hashlib, pathlib; w = pathlib.Path(glob.glob("dist/*.whl")[0]); pathlib.Path("wheel-req.txt").write_text(f"./{w.as_posix()} --hash=sha256:{hashlib.sha256(w.read_bytes()).hexdigest()}\n")'
+          uv pip install --python .venv-test --only-binary :all: --require-hashes -r tests/python/requirements.txt
+          uv pip install --python .venv-test --no-deps --only-binary :all: --require-hashes -r wheel-req.txt
+          "$PY" -m pytest tests/python
 
   publish-crates-io:
     name: Publish to crates.io
@@ -206,7 +236,7 @@ jobs:
         if: steps.exists.outputs.already_published != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish
+        run: cargo publish --locked
 
   publish-pypi:
     name: Publish wheels and sdist to PyPI

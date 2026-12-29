@@ -142,16 +142,17 @@ def test_ac_014_it_survives_pickle():
 
 def test_ac_015_other_threads_keep_working():
     spec = json.loads(LOSS.read_bytes())
-    spec["ensemble_size"] = 200_000
+    spec["ensemble_size"] = 500_000
     done = []
     engine = threading.Thread(target=lambda: done.append(finnet_core.run(SNAPSHOT.read_bytes(), json.dumps(spec))))
     engine.start()
     steps = 0
     while engine.is_alive():
-        time.sleep(0.001)
+        time.sleep(0.0002)
         steps += 1
     # With the lock taken, this thread would only get to move at the start and at the end.
-    assert done and steps > 20
+    assert done
+    assert steps > 20
 
 
 def run_the_example(results):
@@ -215,17 +216,21 @@ def _assert_reference_close(found, expected, path="summary"):
     if isinstance(expected, bool) or expected is None or isinstance(expected, str):
         assert found == expected, f"{path}: {found!r} != {expected!r}"
     elif isinstance(expected, int):
-        assert type(found) is int and found == expected, f"{path}: {found!r} != {expected!r}"
+        assert type(found) is int, f"{path}: expected int, got {type(found)}"
+        assert found == expected, f"{path}: {found!r} != {expected!r}"
     elif isinstance(expected, float):
-        assert isinstance(found, int | float) and not isinstance(found, bool), path
+        assert isinstance(found, int | float), f"{path}: expected float, got {type(found)}"
+        assert not isinstance(found, bool), f"{path}: unexpected bool"
         limit = 1e-7 if ".convergence." in path else 1e-12
         assert abs(found - expected) <= limit, f"{path}: {found} != {expected} (limit {limit})"
     elif isinstance(expected, list):
-        assert isinstance(found, list) and len(found) == len(expected), path
+        assert isinstance(found, list), f"{path}: expected list, got {type(found)}"
+        assert len(found) == len(expected), f"{path}: length {len(found)} != {len(expected)}"
         for idx, (f_item, e_item) in enumerate(zip(found, expected)):
             _assert_reference_close(f_item, e_item, f"{path}[{idx}]")
     elif isinstance(expected, dict):
-        assert isinstance(found, dict) and list(found.keys()) == list(expected.keys()), path
+        assert isinstance(found, dict), f"{path}: expected dict, got {type(found)}"
+        assert list(found.keys()) == list(expected.keys()), f"{path}: key mismatch"
         for key, e_val in expected.items():
             _assert_reference_close(found[key], e_val, f"{path}.{key}")
     else:
