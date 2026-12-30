@@ -96,7 +96,9 @@ fn plan_010_ac_002_no_private_logbook_mentions_remain() {
     ] {
         let content = read(file).to_lowercase();
         assert!(
-            !content.contains("logbook") && !content.contains("bitácora") && !content.contains("bitacora"),
+            !content.contains("logbook")
+                && !content.contains("bitácora")
+                && !content.contains("bitacora"),
             "{file} still references the private logbook"
         );
     }
