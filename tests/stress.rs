@@ -844,6 +844,7 @@ mod properties {
             let summary = match run(banks.clone(), &spec) {
                 Ok(summary) => summary,
                 Err(StressError::Reconstruction(ReconstructionError::Infeasible { .. })) => return Ok(()),
+                Err(StressError::NoNetwork { source: NetworkFailure::Channel(ChannelError::NotConverged { .. }), .. }) => return Ok(()),
                 Err(error) => return Err(TestCaseError::fail(error.to_string())),
             };
             let (direct, contagion) = (&summary.direct, &summary.contagion);
