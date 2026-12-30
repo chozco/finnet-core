@@ -53,6 +53,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build finnet-cli (Linux x86_64)
+        if: matrix.target == 'x86_64'
+        run: cargo build --locked --release --bin finnet-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.target == 'x86_64'
+        with:
+          name: cli-ubuntu-latest
+          path: target/release/finnet-cli
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: ${{ matrix.target }}
@@ -63,14 +71,6 @@ jobs:
         with:
           name: wheels-linux-${{ matrix.target }}
           path: dist
-      - name: Build finnet-cli (Linux x86_64)
-        if: matrix.target == 'x86_64'
-        run: cargo build --locked --release --bin finnet-cli
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.target == 'x86_64'
-        with:
-          name: cli-ubuntu-latest
-          path: target/release/finnet-cli
 
   windows:
     name: Build Windows wheel (x64)
@@ -79,6 +79,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build finnet-cli (Windows x64)
+        run: cargo build --locked --release --bin finnet-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cli-windows-latest
+          path: target/release/finnet-cli.exe
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: x64
@@ -88,41 +94,38 @@ jobs:
         with:
           name: wheels-windows-x64
           path: dist
-      - name: Build finnet-cli (Windows x64)
-        run: cargo build --locked --release --bin finnet-cli
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cli-windows-latest
-          path: target/release/finnet-cli.exe
 
   macos:
-    name: Build macOS wheel (${{ matrix.target }})
+    name: Build macOS wheels (ARM64 and x86_64)
     needs: verify
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
-        with:
-          target: ${{ matrix.target }}
-          args: --locked --release --out dist
-          sccache: "true"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: wheels-macos-${{ matrix.target }}
-          path: dist
       - name: Build finnet-cli (macOS ARM64)
-        if: matrix.target == 'aarch64-apple-darwin'
         run: cargo build --locked --release --bin finnet-cli
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.target == 'aarch64-apple-darwin'
         with:
           name: cli-macos-latest
           path: target/release/finnet-cli
+      - name: Build macOS ARM64 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          target: aarch64-apple-darwin
+          args: --locked --release --out dist-arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheels-macos-aarch64-apple-darwin
+          path: dist-arm64
+      - name: Build macOS x86_64 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          target: x86_64-apple-darwin
+          args: --locked --release --out dist-x64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheels-macos-x86_64-apple-darwin
+          path: dist-x64
 
   sdist:
     name: Build source distribution
