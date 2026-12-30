@@ -6,7 +6,7 @@ abstract: "High-performance Rust engine and PyO3 bindings for reconstructing par
 authors:
   - family-names: "Fernandez"
     given-names: "Lucas"
-version: "0.1.0-rc.1"
+version: "0.1.0-rc.2"
 date-released: "2026-12-29"
 license: "Apache-2.0"
 repository-code: "https://github.com/chozco/finnet-core"

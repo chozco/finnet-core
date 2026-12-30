@@ -28,7 +28,7 @@ The crate has three modules, and each one uses only the ones before it. The name
 **`reconstruction`**, who may owe whom:
 
 - The dense network that meets every institution's totals (RAS / Maximum Entropy), returned with its measured error: each institution is judged by its own totals. A network that cannot exist, or that did not reach its totals, is an error that says why. The difference between what was borrowed and lent goes to an explicit external node.
-- Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same platform. Across operating systems and CPU architectures (Linux, Windows, macOS on `x86_64` and `ARM64`), floating-point rounding in transcendental functions introduces differences on the order of `1e-16` without changing institution counts or defaults; research outputs should cite both the package version and the platform.
+- Many sparse networks that all meet the same totals, each one drawn from its own random stream (ChaCha8), and a summary of what they look like. The same seed gives the same bits with any number of threads, for the same binary on the same platform. On another platform the last digits change: between Windows and Linux on `x86_64`, 126 runs differed by up to `2e-16`, with the same defaults. Every platform with a wheel is tested against one reference summary, within `1e-12`. Cite the platform with the version.
 
 **`contagion`**, what a shock does:
 
