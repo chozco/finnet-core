@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -67,8 +71,6 @@ jobs:
           - { os: ubuntu-latest, target: x86_64, manylinux: "2_28" }
           - { os: ubuntu-latest, target: aarch64, manylinux: "2_28" }
           - { os: windows-latest, target: x64, manylinux: "auto" }
-          - { os: macos-latest, target: aarch64-apple-darwin, manylinux: "auto" }
-          - { os: macos-latest, target: x86_64-apple-darwin, manylinux: "auto" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -84,15 +86,39 @@ jobs:
           name: wheel-${{ matrix.platform.os }}-${{ matrix.platform.target }}
           path: dist/*.whl
 
+  build-wheels-macos:
+    name: Build macOS wheels (ARM64 and x86_64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build macOS ARM64 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          target: aarch64-apple-darwin
+          args: --locked --release --out dist-arm64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheel-macos-latest-aarch64-apple-darwin
+          path: dist-arm64/*.whl
+      - name: Build macOS x86_64 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          target: x86_64-apple-darwin
+          args: --locked --release --out dist-x64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheel-macos-latest-x86_64-apple-darwin
+          path: dist-x64/*.whl
+
   test-wheels:
-    name: Test wheel (${{ matrix.os }}, Python ${{ matrix.python }})
-    needs: [rust, build-wheels]
+    name: Test wheels (${{ matrix.os }}, Python 3.12-3.15)
+    needs: [rust, build-wheels, build-wheels-macos]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.12", "3.13", "3.14", "3.15"]
         include:
           - os: ubuntu-latest
             artifact: wheel-ubuntu-latest-x86_64
@@ -111,16 +137,18 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
-      - name: Install wheel and run Python tests
+      - name: Install wheel and run Python tests (3.12 to 3.15)
         shell: bash
-        env:
-          TARGET_PYTHON: ${{ matrix.python }}
         run: |
           if [ -f target/release/finnet-cli ]; then chmod +x target/release/finnet-cli; fi
-          uv venv .venv-test --python "$TARGET_PYTHON"
-          PY=".venv-test/bin/python"
-          [ -x "$PY" ] || PY=".venv-test/Scripts/python.exe"
-          "$PY" -c 'import glob, hashlib, pathlib; w = pathlib.Path(glob.glob("dist/*.whl")[0]); pathlib.Path("wheel-req.txt").write_text(f"./{w.as_posix()} --hash=sha256:{hashlib.sha256(w.read_bytes()).hexdigest()}\n")'
-          uv pip install --python .venv-test --only-binary :all: --require-hashes -r tests/python/requirements.txt
-          uv pip install --python .venv-test --no-deps --only-binary :all: --require-hashes -r wheel-req.txt
-          "$PY" -m pytest tests/python
+          for TARGET_PYTHON in 3.12 3.13 3.14 3.15; do
+            echo "=== Testing Python $TARGET_PYTHON ==="
+            rm -rf .venv-test
+            uv venv .venv-test --python "$TARGET_PYTHON"
+            PY=".venv-test/bin/python"
+            [ -x "$PY" ] || PY=".venv-test/Scripts/python.exe"
+            "$PY" -c 'import glob, hashlib, pathlib; w = pathlib.Path(glob.glob("dist/*.whl")[0]); pathlib.Path("wheel-req.txt").write_text(f"./{w.as_posix()} --hash=sha256:{hashlib.sha256(w.read_bytes()).hexdigest()}\n")'
+            uv pip install --python .venv-test --only-binary :all: --require-hashes -r tests/python/requirements.txt
+            uv pip install --python .venv-test --no-deps --only-binary :all: --require-hashes -r wheel-req.txt
+            "$PY" -m pytest tests/python
+          done
