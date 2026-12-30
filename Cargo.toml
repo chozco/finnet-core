@@ -1,6 +1,6 @@
 [package]
 name = "finnet-core"
-version = "0.1.0-rc.2"
+version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Deterministic systemic risk, interbank network reconstruction, and contagion stress-testing engine over directed weighted financial graphs."
