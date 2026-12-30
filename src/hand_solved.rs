@@ -1,6 +1,6 @@
-//! The hand-solved cases of the logbook, `knowledge/Contagion/casos-a-mano.md`, on the network that each one gives.
+//! Hand-solved contagion verification cases on explicit directed networks.
 //!
-//! Every expected value is the fraction of that document.
+//! Every expected value is checked against its exact closed-form fraction.
 
 use crate::contagion::{Books, Limits};
 use crate::contract::LiabilitiesRank::{self, PariPassu, Senior};

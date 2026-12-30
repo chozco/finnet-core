@@ -8,11 +8,19 @@ name = "finnet-core"
 dynamic = ["version", "description", "readme", "license", "authors", "keywords"]
 requires-python = ">=3.12"
 classifiers = [
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
 ]
+
+[project.urls]
+Homepage = "https://github.com/chozco/finnet-core"
+Repository = "https://github.com/chozco/finnet-core"
+Documentation = "https://docs.rs/finnet-core"
+Issues = "https://github.com/chozco/finnet-core/issues"
 
 [tool.maturin]
 features = ["extension-module"]

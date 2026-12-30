@@ -67,4 +67,37 @@ fn ac_019_the_package_has_what_a_registry_asks_for() {
     for only_python in ["pyproject.toml", "*.pyi", "tests/python/"] {
         assert!(list("exclude =").iter().any(|file| file == only_python));
     }
+    let python = read("pyproject.toml");
+    assert_eq!(
+        value(&python, "Repository ="),
+        Some("\"https://github.com/chozco/finnet-core\"")
+    );
+    let readme = read("README.md");
+    for broken_on_pypi in ["(LICENSE)", "(NOTICE)", "(CITATION.cff)"] {
+        assert!(
+            !readme.contains(broken_on_pypi),
+            "relative link {broken_on_pypi} breaks on PyPI and crates.io"
+        );
+    }
+}
+
+#[test]
+fn plan_010_ac_002_no_private_logbook_mentions_remain() {
+    for file in [
+        "Cargo.toml",
+        "pyproject.toml",
+        "CITATION.cff",
+        "README.md",
+        "src/hand_solved.rs",
+        "src/reconstruction/ensemble.rs",
+        "tests/panel.rs",
+        "tests/report.rs",
+        "tests/snapshot.rs",
+    ] {
+        let content = read(file).to_lowercase();
+        assert!(
+            !content.contains("logbook") && !content.contains("bitácora") && !content.contains("bitacora"),
+            "{file} still references the private logbook"
+        );
+    }
 }

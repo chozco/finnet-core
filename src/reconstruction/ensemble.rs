@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn ac_016_the_generator_gives_the_recorded_values() {
-        // Evidence E5 of the logbook, phase 0.
+        // Frozen ChaCha8 per-replica stream values verified during design evaluation.
         for (seed, replica, expected) in [
             (
                 42,

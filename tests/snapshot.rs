@@ -4,7 +4,7 @@
 use finnet_core::contract::{InstitutionMarginSnapshot, SnapshotError};
 use serde_json::{json, Value};
 
-/// Copy of the logbook's `contracts/institution-margin-snapshot.example.json`, contract 1.1.
+/// Fixture `tests/fixtures/institution-margin-snapshot.example.json`, contract 1.1.
 const EXAMPLE: &str = include_str!("fixtures/institution-margin-snapshot.example.json");
 
 /// What contract 1.1 adds to each institution.

@@ -264,7 +264,7 @@ fn plan_003_sc_005_the_figures_are_those_of_the_prototype() {
     let snapshots = snapshots();
     let both = json!([treasury(0.5), central_bank(0.5)]);
     let shocks = [json!([credit(0.2)]), json!([treasury(0.25)]), both];
-    // Evidence E32 of the logbook: the initial loss, what the network adds and the defaults.
+    // Reference prototype figures: the initial loss, what the network adds and the defaults.
     let expected = [
         (
             "201101",
@@ -382,7 +382,7 @@ fn sales(
     StressRun::new(snapshot, &spec).unwrap()
 }
 
-/// Shocks A, B and C of evidence E37 of the logbook.
+/// Reference liquidity shocks A, B and C.
 fn reference_shocks() -> [(Value, f64); 3] {
     let pesos = withdrawal(0.18, "local", "proportional");
     let everything = json!([cut(1.0), leaves(0.3), treasury(0.5), central_bank(0.5)]);
@@ -436,7 +436,7 @@ fn plan_004_sc_001_every_month_stands_ten_shocks_with_sales() {
 #[ignore = "needs FINNET_PANEL_DIR, a local folder with one snapshot per month"]
 fn plan_004_sc_005_the_figures_are_those_of_the_prototype() {
     let snapshots = snapshots();
-    // Evidence E37 of the logbook, medians: the initial loss, the one of the sales, at book value, what the network adds, what was
+    // Reference prototype medians: the initial loss, the one of the sales, at book value, what the network adds, what was
     // sold, the puts, the banks short of cash, the part of the cut that was not paid and the defaults.
     let expected = [
         (

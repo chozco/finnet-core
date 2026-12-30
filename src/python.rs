@@ -31,12 +31,12 @@ fn run(py: Python<'_>, snapshot: &Bound<'_, PyAny>, spec: &Bound<'_, PyAny>) -> 
         let found = found.unwrap_or_else(|_| "another type".into());
         PyTypeError::new_err(format!("{name} must be {types}, not {found}"))
     };
-    let Ok(snapshot) = snapshot.downcast::<PyBytes>() else {
+    let Ok(snapshot) = snapshot.cast::<PyBytes>() else {
         return Err(must_be("snapshot", "bytes", snapshot));
     };
-    let spec = if let Ok(bytes) = spec.downcast::<PyBytes>() {
+    let spec = if let Ok(bytes) = spec.cast::<PyBytes>() {
         bytes.as_bytes().to_vec()
-    } else if let Ok(text) = spec.downcast::<PyString>() {
+    } else if let Ok(text) = spec.cast::<PyString>() {
         // Python lets a text have half of a character. It goes as it is, and `report` says that it is not UTF-8.
         let bytes = text.call_method1("encode", ("utf-8", "surrogatepass"))?;
         bytes.extract()?
@@ -52,7 +52,7 @@ fn run(py: Python<'_>, snapshot: &Bound<'_, PyAny>, spec: &Bound<'_, PyAny>) -> 
     }
     // A copy, because the other threads work while the engine runs.
     let snapshot = snapshot.as_bytes().to_vec();
-    let result = py.allow_threads(|| report(&snapshot, &spec));
+    let result = py.detach(|| report(&snapshot, &spec));
     result.map_err(|error| exception(py, &error))
 }
 
